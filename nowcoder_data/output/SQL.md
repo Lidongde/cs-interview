@@ -3137,7 +3137,7 @@ ROW_NUMBER()窗口函数的主要用途是为结果集中的每一行分配一�
 
 - [ ] **A.** 分布偏斜是指一些属性值出现在许多的分区属性中
 - [ ] **B.** 属性值偏斜是指分区中可能存在负载不均衡的事实
-- [ ] **C.** 如果查询倾向于更频繁地访问某些分区而不是其他分区则会出现执行偏斜的情况
+- [x] **C.** 如果查询倾向于更频繁地访问某些分区而不是其他分区则会出现执行偏斜的情况
 - [ ] **D.** 使用范围分区或者散列分区就不会出现属性值偏斜和分布偏斜的情况
 
 **我的回答**：
@@ -3168,7 +3168,7 @@ ________________________________________
 - [ ] **A.** 确保同一事务内多次读取相同数据结果一致
 - [ ] **B.** 允许读取其他事务未提交的修改
 - [ ] **C.** 可避免幻读(Phantom Read)问题
-- [ ] **D.** 读取时会对数据加共享锁，读取后立即释放
+- [x] **D.** 读取时会对数据加共享锁，读取后立即释放
 
 **我的回答**：
 
@@ -3232,16 +3232,16 @@ ________________________________________
 - [ ] **A.** SELECT t1.user_id, t1.event_name AS event_name1, t1.event_time AS event_time1, t2.event_name AS event_name2, t2.event_time AS event_time2
     , t3.event_name AS event_name3, t3.event_time AS event_time3
 FROM (
-    SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+    SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
     FROM event_table
 ) t1
     JOIN (
-        SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+        SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
         FROM event_table
     ) t2
     ON t1.user_id = t2.user_id
     JOIN (
-        SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+        SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
         FROM event_table
     ) t3
     ON t1.user_id = t3.user_id
@@ -3251,23 +3251,23 @@ WHERE t1.event_name = 'live_room'
     AND t1.rn + 1 = t2.rn
     AND t3.rn > t2.rn
     AND TIMESTAMPDIFF(HOUR, t2.event_time, t3.event_time) <= 48;
-- [ ] **B.** SELECT *
+- [x] **B.** SELECT *
 FROM (
-    SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time2 DESC) AS rn
+    SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time2 DESC) AS rn
     FROM (
         SELECT t1.user_id, t1.event_name AS event_name1, t1.event_time AS event_time1, t2.event_name AS event_name2, t2.event_time AS event_time2
             , t3.event_name AS event_name3, t3.event_time AS event_time3
         FROM (
-            SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+            SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
             FROM event_table
         ) t1
             JOIN (
-                SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+                SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
                 FROM event_table
             ) t2
             ON t1.user_id = t2.user_id
             JOIN (
-                SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+                SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
                 FROM event_table
             ) t3
             ON t1.user_id = t3.user_id
@@ -3280,16 +3280,16 @@ FROM (
     ) t4
 ) t5
 WHERE rn = 1;
-- [ ] **C.** SELECT *
+- [x] **C.** SELECT *
 FROM (
-    SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time2 DESC) AS rn
+    SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time2 DESC) AS rn
     FROM (
         SELECT t1.user_id, t1.event_name AS event_name1, t1.event_time AS event_time1, t2.event_name AS event_name2, t2.event_time AS event_time2
             , t3.event_name AS event_name3, t3.event_time AS event_time3
         FROM (
             SELECT *
             FROM (
-                SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+                SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
                 FROM event_table
             ) t0
             WHERE event_name = 'live_room'
@@ -3297,7 +3297,7 @@ FROM (
             JOIN (
                 SELECT *
                 FROM (
-                    SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+                    SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
                     FROM event_table
                 ) t0
                 WHERE event_name = 'add_cart'
@@ -3306,7 +3306,7 @@ FROM (
             JOIN (
                 SELECT *
                 FROM (
-                    SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+                    SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
                     FROM event_table
                 ) t0
                 WHERE event_name = 'pay'
@@ -3323,7 +3323,7 @@ WHERE rn = 1;
 FROM (
     SELECT *
     FROM (
-        SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+        SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
         FROM event_table
     ) t0
     WHERE event_name = 'live_room'
@@ -3331,7 +3331,7 @@ FROM (
     JOIN (
         SELECT *
         FROM (
-            SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+            SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
             FROM event_table
         ) t0
         WHERE event_name = 'add_cart'
@@ -3340,7 +3340,7 @@ FROM (
     JOIN (
         SELECT *
         FROM (
-            SELECT *, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
+            SELECT \*, row_number() OVER (PARTITION BY user_id ORDER BY event_time) AS rn
             FROM event_table
         ) t0
         WHERE event_name = 'pay'
@@ -3378,7 +3378,7 @@ WHERE t1.event_name = 'live_room'
     AND t3.event_name = 'pay'
     AND t1.rn + 1 = t2.rn
     AND t3.rn > t2.rn
-    AND TIMESTAMPDIFF(HOUR, t2.event_time, t3.event_time) <= 48;（仅用于触发解析，不一定正确）
+    AND TIMESTAMPDIFF(HOUR, t2.event_time, t3.event_time) 小于等于 48;（仅用于触发解析，不一定正确）
 
 **官方解析**：
 
@@ -3403,7 +3403,7 @@ BC符合预期，AD不报错但结果不符合预期。
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE子句中指定聚合条件
-- [ ] **B.** GROUP BY子句结合聚合函数
+- [x] **B.** GROUP BY子句结合聚合函数
 - [ ] **C.** ORDER BY子句用于排序分组
 - [ ] **D.** JOIN操作替代分组
 
@@ -3433,7 +3433,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE子句中对索引列使用函数运算时，索引始终有效
-- [ ] **B.** 使用LIKE '%keyword%'前导通配符查询时，B-tree索引会失效
+- [x] **B.** 使用LIKE '%keyword%'前导通配符查询时，B-tree索引会失效
 - [ ] **C.** 复合索引中跳过第一列直接使用第二列查询时，索引完全有效
 - [ ] **D.** 对索引列进行IS NULL条件查询时，索引必然失效
 
@@ -3464,7 +3464,7 @@ B选项正确：使用LIKE以通配符开头的查询（如"%keyword%"）时，�
 
 - [ ] **A.** READ UNCOMMITTED
 - [ ] **B.** READ COMMITTED
-- [ ] **C.** REPEATABLE READ
+- [x] **C.** REPEATABLE READ
 - [ ] **D.** SERIALIZABLE
 
 **我的回答**：
@@ -3492,7 +3492,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 直连主库查询
+- [x] **A.** 直连主库查询
 - [ ] **B.** 启用HINT强制走索引
 - [ ] **C.** 设置从库只读模式
 - [ ] **D.** 添加NOLOCK表提示
@@ -3523,7 +3523,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** GROUP BY + MAX()
-- [ ] **B.** ROW_NUMBER() OVER + LAG()
+- [x] **B.** ROW_NUMBER() OVER + LAG()
 - [ ] **C.** SUBQUERY + DATEDIFF()
 - [ ] **D.** SELF JOIN + MIN()
 
@@ -3553,7 +3553,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 缺少终止条件 WHERE parent_id IS NOT NULL
-- [ ] **B.** 递归部分未关联锚点查询 UNION ALL SELECT
+- [x] **B.** 递归部分未关联锚点查询 UNION ALL SELECT
 - [ ] **C.** 未设置初始深度 LEVEL 0
 - [ ] **D.** 未指定排序方式 ORDER BY depth
 
@@ -3624,7 +3624,7 @@ ________________________________________
 
 - [ ] **A.** MODIFY TABLE
 - [ ] **B.** MODIFY STRUCTURE
-- [ ] **C.** ALTER TABLE
+- [x] **C.** ALTER TABLE
 - [ ] **D.** ALTER STRUCTURE
 
 **我的回答**：
@@ -3666,10 +3666,10 @@ ALTER TABLE可以用于:
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** GROUP BY子句
+- [x] **A.** GROUP BY子句
 - [ ] **B.** ORDER BY子句
-- [ ] **C.** 聚合函数（SUM、COUNT、AVG、MAX、MIN）
-- [ ] **D.** BETWEEN
+- [x] **C.** 聚合函数（SUM、COUNT、AVG、MAX、MIN）
+- [x] **D.** BETWEEN
 
 **我的回答**：
 
@@ -3694,12 +3694,12 @@ ________________________________________
 ### 第 79 题  [单选]
 > 标签：`SQL` ｜ 类型：`单选`
 
-当使用LIKE操作符进行模式匹配时，'_'符号表示什么？
+当使用LIKE操作符进行模式匹配时，'\_'符号表示什么？
 
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 零个或多个任意字符
-- [ ] **B.** 一个任意字符
+- [x] **B.** 一个任意字符
 - [ ] **C.** 特定数字字符
 - [ ] **D.** 开头字符
 
@@ -3731,7 +3731,7 @@ ________________________________________
 - [ ] **A.** ROLLBACK 代表回滚，其会结束用户的事务，并撤销正在进行的所有未提交的修改
 - [ ] **B.** SAVEPOINT identifier 代表 SAVEPOINT 允许在事务中创建一个保存点，一个事务中可以有多个 SAVEPOINT
 - [ ] **C.** COMMIT WORK 可以提交事务，并使得已对数据库做的所有修改成为永久性
-- [ ] **D.** RELEASE SAVEPOINT identifier 则是用来回滚到指定的 SAVEPOINT，并撤销所有 DELETE 的工作
+- [x] **D.** RELEASE SAVEPOINT identifier 则是用来回滚到指定的 SAVEPOINT，并撤销所有 DELETE 的工作
 
 **我的回答**：
 
@@ -3760,10 +3760,10 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** select emp.*,dept.deptName from t_emp empunion t_dept depton emp.deptId=dept.id;
-- [ ] **B.** select emp.*,dept.deptName from t_emp empinner join t_dept depton emp.deptId=dept.id;
-- [ ] **C.** select emp.*,dept.deptName from t_emp empleft join t_dept depton emp.deptId=dept.id;
-- [ ] **D.** select emp.*,dept.deptName from t_emp empright join t_dept depton emp.deptId=dept.id;
+- [ ] **A.** select emp.\*,dept.deptName from t_emp emp union t_dept dept on emp.deptId=dept.id;
+- [ ] **B.** select emp.\*,dept.deptName from t_emp emp inner join t_dept dept on emp.deptId=dept.id;
+- [x] **C.** select emp.\*,dept.deptName from t_emp emp left join t_dept dept on emp.deptId=dept.id;
+- [ ] **D.** select emp.\*,dept.deptName from t_emp emp right join t_dept dept on emp.deptId=dept.id;
 
 **我的回答**：
 
@@ -3791,7 +3791,7 @@ ________________________________________
 - [ ] **A.** 如果游标处于打开状态，则%FOUND的值为真
 - [ ] **B.** 计算截止当前返回的总行数
 - [ ] **C.** 如果最近一次提取没有返回行，则%FOUND的值为真
-- [ ] **D.** 如果最近的提取返回了一行，则它的值为真
+- [x] **D.** 如果最近的提取返回了一行，则它的值为真
 
 **我的回答**：
 
@@ -3822,7 +3822,7 @@ insert into test1(e) values('dog'),('monkey'),('cat');    后，使用select 
 
 - [ ] **A.** dog,cat,monkey
 - [ ] **B.** dog,monkey,cat
-- [ ] **C.** 1,3,2
+- [x] **C.** 1,3,2
 - [ ] **D.** 1,2,3
 
 **我的回答**：
@@ -3851,7 +3851,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE子句
-- [ ] **B.** 在GROUP BY后使用HAVING子句
+- [x] **B.** 在GROUP BY后使用HAVING子句
 - [ ] **C.** 先使用WHERE子句，再使用HAVING子句
 - [ ] **D.** 先使用HAVING子句，再使用WHERE子句
 
@@ -3896,7 +3896,7 @@ D错误:这完全违背了SQL的执行顺序。HAVING必须在GROUP BY之后使�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 只能是GROUP BY中的列。
-- [ ] **B.** GROUP BY中的列或聚合函数（如SUM、AVG）。
+- [x] **B.** GROUP BY中的列或聚合函数（如SUM、AVG）。
 - [ ] **C.** 表中的任意列，但必须含WHERE子句。
 - [ ] **D.** 所有列包括主键，但不支持函数。
 
@@ -3928,7 +3928,7 @@ ________________________________________
 - [ ] **A.** CREATE INDEX SIndex
 
 	ON Student (LastName)
-- [ ] **B.** CREATE UNIQUE INDEX SIndex
+- [x] **B.** CREATE UNIQUE INDEX SIndex
 
 	ON Student (LastName)
 - [ ] **C.** CREATE INDEX (SIndex)
@@ -3991,7 +3991,7 @@ D选项错误：
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 执行ROLLBACK语句
-- [ ] **B.** 执行CREATE INDEX语句
+- [x] **B.** 执行CREATE INDEX语句
 - [ ] **C.** 执行SELECT查询语句
 - [ ] **D.** 执行BEGIN TRANSACTION语句
 
@@ -4025,7 +4025,7 @@ ________________________________________
 - [ ] **A.** select desc(name)  from scores group by class limit 2
 - [ ] **B.** select name from scores group by class order by score desc limit 2
 - [ ] **C.** select name from scores order by score desc limit 2
-- [ ] **D.** 其他所有选项皆不正确
+- [x] **D.** 其他所有选项皆不正确
 
 **我的回答**：
 
@@ -4053,7 +4053,7 @@ SQL子查询可以嵌入在哪些主查询部分？
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 仅在WHERE子句中，用于条件过滤。
-- [ ] **B.** 在SELECT、FROM和WHERE子句中均可使用。
+- [x] **B.** 在SELECT、FROM和WHERE子句中均可使用。
 - [ ] **C.** 仅限于SELECT子句计算新列。
 - [ ] **D.** 不能在JOIN操作中使用。
 
@@ -4084,7 +4084,7 @@ ________________________________________
 
 - [ ] **A.** 事务B立即看到A修改后的新值
 - [ ] **B.** 事务B被阻塞直到事务A提交
-- [ ] **C.** 事务B看到修改前的旧值
+- [x] **C.** 事务B看到修改前的旧值
 - [ ] **D.** 发生死锁，两个事务都被回滚
 
 **我的回答**：
@@ -4112,9 +4112,9 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** a
+- [x] **A.** a
 - [ ] **B.** b
-- [ ] **C.** a,c
+- [x] **C.** a,c
 - [ ] **D.** b,c
 
 **我的回答**：
@@ -4146,10 +4146,10 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 使用视图可以达到保护数据的作用，用户只能访问他们被允许查询的结果集
-- [ ] **B.** 视图可以简化复杂的SQL操作，用户不需要关心表的结构、关联条件和筛选条件
+- [x] **A.** 使用视图可以达到保护数据的作用，用户只能访问他们被允许查询的结果集
+- [x] **B.** 视图可以简化复杂的SQL操作，用户不需要关心表的结构、关联条件和筛选条件
 - [ ] **C.** 视图创建之后，可以对它进行SELECT操作，但不能对它插入、修改、删除操作
-- [ ] **D.** 保障数据安全性，提高查询效率是视图的主要作用
+- [x] **D.** 保障数据安全性，提高查询效率是视图的主要作用
 
 **我的回答**：
 
@@ -4174,14 +4174,12 @@ C选项，可以对视图进行增删改查操作，因此C选项错误，A、B�
 
 (2023_小红书)已知学生表Student，补全这段SQL，使得能够计算出每个学生的总成绩score的排名（命名为score_rank）并按照升序排列，并且排序需要将score为NULL的记录排在最前（） 
 
-SELECT student_id, score, 
-       RANK() OVER (_______________) AS score_rank 
-FROM Student;
+SELECT student_id, score, RANK() OVER (\_\_\) AS score_rank FROM Student;
 
 **选项**（勾选你的答案）：
 
 - [ ] **A.** ORDER BY score DESC NULL FIRST
-- [ ] **B.** ORDER BY score ASC NULL LAST
+- [x] **B.** ORDER BY score ASC NULL LAST
 - [ ] **C.** ORDER BY score ASC NULLS FIRST
 - [ ] **D.** ORDER BY score ASC NULLS LAST
 
@@ -4211,7 +4209,7 @@ ________________________________________
 - [ ] **A.** ALTER TABLE
 - [ ] **B.** ALTER VIEW
 - [ ] **C.** CREATE TABLE
-- [ ] **D.** DELETE VIEW
+- [x] **D.** DELETE VIEW
 
 **我的回答**：
 
@@ -4251,7 +4249,7 @@ SQL中对数据库对象(如表、视图、索引等)的操作主要使用以下
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** GROUP BY子句遗漏了聚合键，导致重复分组
+- [x] **A.** GROUP BY子句遗漏了聚合键，导致重复分组
 - [ ] **B.** 表中有主键冲突，引用了多张表
 - [ ] **C.** WHERE子句未正确过滤无效记录
 - [ ] **D.** 使用了SELECT DISTINCT，但未与GROUP BY结合
@@ -4293,12 +4291,12 @@ id， 品牌,   系列，     产品,      定价
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT 品牌, 系列, COUNT(*) 型号数量 FROM 产品投放 WHERE 品牌 IN ('vivo', 'iqoo') GROUP BY 品牌，系列 HAVING count(*)>3
-- [ ] **B.** SELECT 品牌, 系列, COUNT(*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘vivo' OR 品牌='iqoo’ GROUP BY 系列 HAVING 型号数量>3
-- [ ] **C.** SELECT 品牌, 系列, COUNT(*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘vivo' GROUP BY 系列 HAVING 型号数量>3
+- [x] **A.** SELECT 品牌, 系列, COUNT(\*) 型号数量 FROM 产品投放 WHERE 品牌 IN ('vivo', 'iqoo') GROUP BY 品牌，系列 HAVING count(\*)>3
+- [ ] **B.** SELECT 品牌, 系列, COUNT(\*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘vivo' OR 品牌='iqoo’ GROUP BY 系列 HAVING 型号数量>3
+- [ ] **C.** SELECT 品牌, 系列, COUNT(\*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘vivo' GROUP BY 系列 HAVING 型号数量>3
     UNION ALL  
-SELECT 品牌, 系列, COUNT(*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘iqoo' GROUP BY 系列 HAVING 型号数量>3
-- [ ] **D.** SELECT 品牌, 系列, COUNT(*) AS '型号数量' FROM 产品投放 WHERE 品牌 EXISTS (‘vivo' OR 'iqoo')  GROUP BY 品牌，系列 HAVING 型号数量>3
+SELECT 品牌, 系列, COUNT(\*) AS '型号数量' FROM 产品投放 WHERE 品牌=‘iqoo' GROUP BY 系列 HAVING 型号数量>3
+- [ ] **D.** SELECT 品牌, 系列, COUNT(\*) AS '型号数量' FROM 产品投放 WHERE 品牌 EXISTS (‘vivo' OR 'iqoo')  GROUP BY 品牌，系列 HAVING 型号数量>3
 
 **我的回答**：
 
@@ -4334,7 +4332,7 @@ D选项错误，EXISTS语法有误
 - [ ] **A.** 只有两个表中完全匹配的行
 - [ ] **B.** 表A的所有行，以及表B中匹配的行
 - [ ] **C.** 表B的所有行，以及表A中匹配的行
-- [ ] **D.** 表A和表B的所有行，未匹配的部分填充为NULL
+- [x] **D.** 表A和表B的所有行，未匹配的部分填充为NULL
 
 **我的回答**：
 
@@ -4362,7 +4360,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** SELECT 部门ID, AVG(工资) FROM 员工
-- [ ] **B.** SELECT 部门ID, AVG(工资) FROM 员工 GROUP BY 部门ID
+- [x] **B.** SELECT 部门ID, AVG(工资) FROM 员工 GROUP BY 部门ID
 - [ ] **C.** SELECT AVG(工资) FROM 员工 WHERE 部门ID IS NOT NULL
 - [ ] **D.** SELECT 部门ID, AVG(工资) WHERE 部门ID GROUP BY 部门ID
 
@@ -4410,7 +4408,7 @@ B选项正确使用了GROUP BY部门ID，从而实现对每个部门的分组，
 - [ ] **A.** SELECT left(name,2,1) AS c1  FROM sku_table ;
 - [ ] **B.** SELECT left(name,0,2) AS c1  FROM sku_table ;
 - [ ] **C.** SELECT left(name,1,2) AS c1  FROM sku_table ;
-- [ ] **D.** SELECT left(name,2) AS c1  FROM sku_table ;
+- [x] **D.** SELECT left(name,2) AS c1  FROM sku_table ;
 
 **我的回答**：
 
@@ -4466,10 +4464,10 @@ mysql> SELECT left(name,2) AS c1  FROM sku_table ;
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** select PNAMEfrom Pwhere (WEIGHT>=15) or (COLOR='Red')
-- [ ] **B.** select PNAMEfrom Pwhere (WEIGHT>=15) and (COLOR='Red')
-- [ ] **C.** select PNAMEfrom Pwhere (WEIGHT>15) || (COLOR='Red')
-- [ ] **D.** select PNAMEfrom Pwhere (WEIGHT>15)  && (COLOR='Red')
+- [ ] **A.** select PNAME from P where (WEIGHT>=15) or (COLOR='Red')
+- [ ] **B.** select PNAME from P where (WEIGHT>=15) and (COLOR='Red')
+- [ ] **C.** select PNAME from P where (WEIGHT>15) || (COLOR='Red')
+- [x] **D.** select PNAME from P where (WEIGHT>15)  && (COLOR='Red')
 
 **我的回答**：
 
@@ -4501,7 +4499,7 @@ D
 **选项**（勾选你的答案）：
 
 - [ ] **A.** COMMIT
-- [ ] **B.** FOR UPDATE
+- [x] **B.** FOR UPDATE
 - [ ] **C.** CHECK CONSTRAINT
 - [ ] **D.** AUTO INCREMENT
 
@@ -4532,7 +4530,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** INTERSECT SELECT student_id, student_name FROM Student_B ORDER BY class_id DESC；
+- [x] **A.** INTERSECT SELECT student_id, student_name FROM Student_B ORDER BY class_id DESC；
 - [ ] **B.** EXCEPT SELECT student_id, student_name FROM Student_B ORDER BY class_id DESC；
 - [ ] **C.** INTERSECT SELECT student_id, student_name FROM Student_B ORDER BY class_id；
 - [ ] **D.** NOT INTERSECT SELECT student_id, student_name FROM Student_B ORDER BY class_id DESC；
@@ -4558,23 +4556,23 @@ ________________________________________
 ### 第 103 题  [单选]
 > 标签：`SQL` ｜ 类型：`单选`
 
-(2024_蚂蚁集团)  已知textTable表中包含了一连串特殊字符，其中text_content为字符串内容，现在希望能够统计每条字符串中“*”的出现次数，请选择正确的SQL。       
+(2024_蚂蚁集团)  已知textTable表中包含了一连串特殊字符，其中text_content为字符串内容，现在希望能够统计每条字符串中“\*”的出现次数，请选择正确的SQL。       
 +---------+--------------+
 | text_id | text_content |
 +---------+--------------+
-| t001    | !**@%&       |
+| t001    | !\*\*@%&       |
 | t002    | *            |
-| t003    | @@!***&*     |
-| t004    | %&*$@        |
+| t003    | @@!\*\*\*&\*     |
+| t004    | %&\*$@        |
 | t005    | *******      |
 +---------+--------------+
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT text_id,LENGTH(text_content) - LENGTH(REPLACE(text_content,'*','')) AS numFROM textTable;
-- [ ] **B.** SELECT text_id,LENGTH(text_content) - LENGTH(REPLACE(text_content,'@','')) AS numFROM textTable;
-- [ ] **C.** SELECT text_id,LENGTH(REPLACE(text_content,'*','')) AS numFROM textTable;
-- [ ] **D.** SELECT text_id, LENGTH('*') AS numFROM textTable;
+- [x] **A.** SELECT text_id,LENGTH(text_content) - LENGTH(REPLACE(text_content,'\*','')) AS num FROM textTable;
+- [ ] **B.** SELECT text_id,LENGTH(text_content) - LENGTH(REPLACE(text_content,'@','')) AS num FROM textTable;
+- [ ] **C.** SELECT text_id,LENGTH(REPLACE(text_content,'\*','')) AS num FROM textTable;
+- [ ] **D.** SELECT text_id, LENGTH('\*') AS num FROM textTable;
 
 **我的回答**：
 
@@ -4604,7 +4602,7 @@ ________________________________________
 - [ ] **A.** P1.name,P1.price 和 p1.name != p2.name
 - [ ] **B.** P1.name,P1.price 和 p1.name == p2.name
 - [ ] **C.** P1.name,P1.price 和 p1.name <> p2.name
-- [ ] **D.** DISTINCT P1.name,P1.price 和 p1.name <> p2.name
+- [x] **D.** DISTINCT P1.name,P1.price 和 p1.name <> p2.name
 
 **我的回答**：
 
@@ -4632,9 +4630,9 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** update
-- [ ] **B.** delete
-- [ ] **C.** insert
+- [x] **A.** update
+- [x] **B.** delete
+- [x] **C.** insert
 - [ ] **D.** alter
 
 **我的回答**：
@@ -4677,10 +4675,10 @@ DML(Data Manipulation Language)是数据操作语言,主要用于数据库中数
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT Sno,SUM(Grade) FROM SC WHERE Grade>=60 GROUP BY Sno HAVINGCOUNT(*)>=4
-- [ ] **B.** SELECT Sno,COUNT(*),SUM(Grade) FROM SC GROUP BY Sno HAVING Grade>=60 andC OUNT(*)>=4
-- [ ] **C.** SELECT Sno,COUNT(*),SUM(Grade)FROM SC WHERE Grade>=60 GROUPBY Sno HAVING COUNT(*)>=4
-- [ ] **D.** SELECT Sno,SUM(Grade)FROM SC WHERE Grade>=60 and COUNT(*)>=4 GROUP BY Sno
+- [x] **A.** SELECT Sno,SUM(Grade) FROM SC WHERE Grade>=60 GROUP BY Sno HAVING COUNT(\*)>=4
+- [ ] **B.** SELECT Sno,COUNT(\*),SUM(Grade) FROM SC GROUP BY Sno HAVING Grade>=60 and COUNT(\*)>=4
+- [ ] **C.** SELECT Sno,COUNT(\*),SUM(Grade)FROM SC WHERE Grade>=60 GROUPBY Sno HAVING COUNT(\*)>=4
+- [ ] **D.** SELECT Sno,SUM(Grade)FROM SC WHERE Grade>=60 and COUNT(\*)>=4 GROUP BY Sno
 
 **我的回答**：
 
@@ -4693,9 +4691,9 @@ ________________________________________
 
 **官方解析**：
 
-要查找选修4门以上（含4门）课程的学生总成绩，且不统计不及格的课程（即Grade < 60），正确的SQL语句需要满足以下条件：       只考虑及格课程（Grade >= 60）。       按学生学号（SNo）分组。       对每个学生，统计其及格课程的数量，并确保数量 >= 4。       计算及格课程的总成绩（SUM(Grade)）。       输出学生学号（SNo）和总成绩（SUM(Grade)）。    
+要查找选修4门以上（含4门）课程的学生总成绩，且不统计不及格的课程（即Grade 小于 60），正确的SQL语句需要满足以下条件：       只考虑及格课程（Grade >= 60）。       按学生学号（SNo）分组。       对每个学生，统计其及格课程的数量，并确保数量 >= 4。       计算及格课程的总成绩（SUM(Grade)）。       输出学生学号（SNo）和总成绩（SUM(Grade)）。    
   现在分析各个选项：       
-    **选项A：** SELECT Sno,SUM(Grade) FROM SC WHERE Grade>=60 GROUP BY Sno HAVING COUNT(*)>=4               WHERE子句先过滤掉不及格课程（Grade < 60），只保留Grade >= 60的记录。             GROUP BY Sno按学生分组。             SUM(Grade)计算每个学生的总成绩。             HAVING COUNT(*)>=4确保每个学生有至少4门及格课程（COUNT(*)统计分组后的行数，即及格课程数）。             输出SNo和SUM(Grade)，符合要求。             **此选项正确。**              
+    **选项A：** SELECT Sno,SUM(Grade) FROM SC WHERE Grade>=60 GROUP BY Sno HAVING COUNT(*)>=4               WHERE子句先过滤掉不及格课程（Grade 小于 60），只保留Grade >= 60的记录。             GROUP BY Sno按学生分组。             SUM(Grade)计算每个学生的总成绩。             HAVING COUNT(*)>=4确保每个学生有至少4门及格课程（COUNT(*)统计分组后的行数，即及格课程数）。             输出SNo和SUM(Grade)，符合要求。             **此选项正确。**              
     **选项B：** SELECT Sno,COUNT(*),SUM(Grade) FROM SC GROUP BY Sno HAVING Grade>=60 and COUNT(*)>=4               没有WHERE子句，因此包括所有课程（包括不及格课程）。             GROUP BY Sno分组后，在HAVING子句中直接使用Grade>=60无效，因为Grade是非聚合列，不能在HAVING子句中直接引用（HAVING子句只能用于聚合函数或分组列的条件）。             COUNT(*)统计所有课程（包括不及格），但要求只统计及格课程，因此逻辑错误。             输出包括COUNT(*)，但问题不要求输出课程数量。             **此选项错误。**              
     **选项C：** SELECT Sno,COUNT(*),SUM(Grade) FROM SC WHERE Grade>=60 GROUP BY Sno HAVING COUNT(*)>=4               WHERE子句过滤掉不及格课程，只保留Grade >= 60的记录。             GROUP BY Sno分组。             HAVING COUNT(*)>=4确保有至少4门及格课程。             逻辑正确，但输出包括SNo、COUNT(*)和SUM(Grade)。问题要求只输出学生学号和总成绩（不要求输出课程数量），因此输出列不符合要求。             **此选项输出多余列，不符合题意。**              
     **选项D：** SELECT Sno,SUM(Grade) FROM SC WHERE Grade>=60 and COUNT(*)>=4 GROUP BY Sno               WHERE子句中使用了聚合函数COUNT(*)，但WHERE子句不能包含聚合函数（聚合函数只能在HAVING子句中使用）。WHERE是行级过滤，COUNT(*)需要分组后才能计算，因此语法错误。             **此选项错误。**           
@@ -4716,7 +4714,7 @@ ________________________________________
 
 - [ ] **A.** delete
 - [ ] **B.** drop
-- [ ] **C.** truncate
+- [x] **C.** truncate
 - [ ] **D.** rm
 
 **我的回答**：
@@ -4792,7 +4790,7 @@ CREATE TABLE `p_table` (
   PRIMARY KEY (`id`),
   foreign key fkeyName(p_id) references p_table(id)
 ) ENGINE=MyISAM  CHARSET=utf8 ;
-- [ ] **D.** 其他选项均不符合预期
+- [x] **D.** 其他选项均不符合预期
 
 **我的回答**：
 
@@ -4827,9 +4825,9 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 不做处理
-- [ ] **B.** 覆盖原值
-- [ ] **C.** 增加新行
-- [ ] **D.** 增加新列
+- [x] **B.** 覆盖原值
+- [x] **C.** 增加新行
+- [x] **D.** 增加新列
 
 **我的回答**：
 
@@ -4869,7 +4867,7 @@ A选项"不做处理"显然是错误的。当维度数据发生变化时,如果�
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 撤销当前事务中的所有未提交操作。
+- [x] **A.** 撤销当前事务中的所有未提交操作。
 - [ ] **B.** 只保存事务中的最近一个操作。
 - [ ] **C.** 确认事务修改并结束会话。
 - [ ] **D.** 只撤销存储过程内的修改。
@@ -4899,7 +4897,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 全表扫描
+- [x] **A.** 全表扫描
 - [ ] **B.** 索引范围扫描
 - [ ] **C.** 哈希连接
 - [ ] **D.** 嵌套循环
@@ -4952,7 +4950,7 @@ Participants
 - [ ] **A.** SELECT event_name, SUM(participant_id)  FROM Events JOIN Participants ON Events.event_id = Participants.event_id;
 - [ ] **B.** SELECT event_name FROM Events WHERE event_id IN   (SELECT event_id FROM Participants);
 - [ ] **C.** SELECT event_id, COUNT(participant_id) FROM Participants GROUP BY event_id;
-- [ ] **D.** SELECT event_name, COUNT(*) FROM Events JOIN Participants ON Events.event_id = Participants.event_id GROUP BY event_name;
+- [x] **D.** SELECT event_name, COUNT(\*) FROM Events JOIN Participants ON Events.event_id = Participants.event_id GROUP BY event_name;
 
 **我的回答**：
 
@@ -4979,7 +4977,7 @@ ________________________________________
 
 - [ ] **A.** select min(col1) from t1
 - [ ] **B.** select max(col1) from t1
-- [ ] **C.** select count(col1) from t1
+- [x] **C.** select count(col1) from t1
 - [ ] **D.** select concat('max=', max(col1)) from t1
 
 **我的回答**：
@@ -5050,8 +5048,8 @@ D. CONCAT('max=', max(col1)):当MAX(col1)返回NULL时,CONCAT连接后的结果�
 
 - [ ] **A.** select info.id,info.name,info.weight,sum(game.count) as total from (game inner join info on game.person_id = info.id) group by info.name where total > 25 and info.weight < 50;
 - [ ] **B.** select info.id,info.name,info.weight,sum(game.count) > 25 as total from (game inner join info on game.person_id = info.id) where info.weight < 50;
-- [ ] **C.** select *,info.weight,sum(game.count) as total from (game join info on game.person_id = info.id and info.weight < 50) group by info.id having sum(game.count) > 25;
-- [ ] **D.** select info.id,info.name,info.weight,sum(game.count) as total from (game inner join info on game.person_id = info.id) where info.weight < 50  group by info.name having sum(game.count) > 25;
+- [ ] **C.** select \*,info.weight,sum(game.count) as total from (game join info on game.person_id = info.id and info.weight < 50) group by info.id having sum(game.count) > 25;
+- [x] **D.** select info.id,info.name,info.weight,sum(game.count) as total from (game inner join info on game.person_id = info.id) where info.weight < 50  group by info.name having sum(game.count) > 25;
 
 **我的回答**：
 
@@ -5060,7 +5058,7 @@ ________________________________________
 <details>
 <summary>💡 点击查看答案与解析</summary>
 
-**爬虫提交的答案**：select info.id,info.name,info.weight,sum(game.count) as total from (game inner join info on game.person_id = info.id) group by info.name where total > 25 and info.weight < 50;（仅用于触发解析，不一定正确）
+**爬虫提交的答案**：select info.id,info.name,info.weight,sum(game.count) as total from (game inner join info on game.person_id = info.id) group by info.name where total > 25 and info.weight 小于 50;（仅用于触发解析，不一定正确）
 
 **官方解析**：
 
@@ -5213,7 +5211,7 @@ Hive 中，有表 t_view_log，数据如下：
 
 - [ ] **A.** select count(1) as pv ,count(distinct uid) as uv from t_view_log
 - [ ] **B.** select count(1) as pv ,count(uid) as uv from t_view_log where dt='2023-11-11'
-- [ ] **C.** select count(1) as pv ,count(distinct uid) as uv from t_view_log where dt='2023-11-11'
+- [x] **C.** select count(1) as pv ,count(distinct uid) as uv from t_view_log where dt='2023-11-11'
 - [ ] **D.** select count(distinct uid) as pv ,count(uid) as uv from t_view_log where dt='2023-11-11'
 
 **我的回答**：
@@ -5249,7 +5247,7 @@ ________________________________________
 
 - [ ] **A.** SELECT product_id, AVG(score) avg_score FROM comments GROUP BY product_id WHERE COUNT(user_id)>=10
 - [ ] **B.** SELECT product_id, AVG(score) avg_score FROM comments HAVING COUNT(DISTINCT user_id)>=10 GROUP BY product_id
-- [ ] **C.** SELECT product_id, AVG(score) avg_score FROM comments GROUP BY product_id HAVING COUNT(DISTINCT user_id)>=10
+- [x] **C.** SELECT product_id, AVG(score) avg_score FROM comments GROUP BY product_id HAVING COUNT(DISTINCT user_id)>=10
 - [ ] **D.** SELECT product_id, AVG(score) avg_score FROM comments WHERE COUNT(user_id)>=10 GROUP BY product_id
 
 **我的回答**：
@@ -5278,7 +5276,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 通过行级锁避免读写冲突
-- [ ] **B.** 使用UNDO日志构建数据的历史版本
+- [x] **B.** 使用UNDO日志构建数据的历史版本
 - [ ] **C.** 要求所有事务使用串行化隔离级别
 - [ ] **D.** 每次更新数据时都会覆盖原数据页
 
@@ -5317,7 +5315,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** min
-- [ ] **B.** max
+- [x] **B.** max
 - [ ] **C.** order by
 - [ ] **D.** group by
 
@@ -5369,9 +5367,9 @@ CREATE table student_table(
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** INSERT INTO student_table(name) VALUES('zhangsanzhangsanzhangsan');
-- [ ] **B.** INSERT INTO student_table(name) VALUES('zhangsanzhangsan');
-- [ ] **C.** INSERT INTO student_table(name, birth, sex) VALUES('zhangsan', '2002-10-10', 'male');
+- [x] **A.** INSERT INTO student_table(name) VALUES('zhangsanzhangsanzhangsan');
+- [x] **B.** INSERT INTO student_table(name) VALUES('zhangsanzhangsan');
+- [x] **C.** INSERT INTO student_table(name, birth, sex) VALUES('zhangsan', '2002-10-10', 'male');
 - [ ] **D.** INSERT INTO student_table(id, name, birth, sex) VALUES('1001', 'zhangsan', '2001-10-10', 'male');
 
 **我的回答**：
@@ -5397,7 +5395,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** drop database if exists myDB;
+- [x] **A.** drop database if exists myDB;
 - [ ] **B.** delete database if exists myDB;
 - [ ] **C.** truncate database if not exists myDB;
 - [ ] **D.** erasure database if no exists myDB;
@@ -5427,7 +5425,7 @@ ________________________________________
 
 - [ ] **A.** ROLLBACK
 - [ ] **B.** SAVEPOINT
-- [ ] **C.** COMMIT
+- [x] **C.** COMMIT
 - [ ] **D.** END
 
 **我的回答**：
@@ -5455,7 +5453,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 在用户表添加last_login字段，登录时UPDATE
+- [x] **A.** 在用户表添加last_login字段，登录时UPDATE
 - [ ] **B.** 每次查询时MAX(login_time)
 - [ ] **C.** 创建触发器自动维护最新时间
 - [ ] **D.** 每小时跑定时任务更新快照
@@ -5486,7 +5484,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** SELECT product_id, sale_date FROM sales WHERE sale_date = MIN(sale_date)
-- [ ] **B.** SELECT product_id, MIN(sale_date) FROM sales GROUP BY product_id
+- [x] **B.** SELECT product_id, MIN(sale_date) FROM sales GROUP BY product_id
 - [ ] **C.** SELECT product_id, FIRST_VALUE(sale_date) FROM sales
 - [ ] **D.** SELECT DISTINCT product_id, sale_date FROM sales ORDER BY sale_date
 
@@ -5519,7 +5517,7 @@ select * from name_tb where name REGEXP '[^abc]bob';
 - [ ] **A.** abbob
 - [ ] **B.** cabob
 - [ ] **C.** bbob
-- [ ] **D.** dbob
+- [x] **D.** dbob
 
 **我的回答**：
 
@@ -5569,7 +5567,7 @@ MySQL [test]> select * from name;
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE子句中对字段进行函数操作可能导致索引失效
-- [ ] **B.** 复合索引中字段顺序对查询性能无影响
+- [x] **B.** 复合索引中字段顺序对查询性能无影响
 - [ ] **C.** 对区分度低的字段（如性别）建索引通常效果较差
 - [ ] **D.** COVERING INDEX可避免回表操作
 
@@ -5599,7 +5597,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 缺少user_id索引
-- [ ] **B.** WHERE条件包含函数调用
+- [x] **B.** WHERE条件包含函数调用
 - [ ] **C.** 未指定ORDER BY子句
 - [ ] **D.** 应改用BETWEEN操作符
 
@@ -5628,7 +5626,7 @@ SQL查询中WHERE条件包含函数调用YEAR(create_time)，这会导致create_
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** IN
+- [x] **A.** IN
 - [ ] **B.** BETWEEN
 - [ ] **C.** LIKE
 - [ ] **D.** EXISTS
@@ -5662,7 +5660,7 @@ SELECT TIMESTAMPDIFF(MONTH,'2021-11-01','2021-12-31') ; 的结果是（）？
 - [ ] **A.** -2
 - [ ] **B.** 2
 - [ ] **C.** -1
-- [ ] **D.** 1
+- [x] **D.** 1
 
 **我的回答**：
 
@@ -5715,7 +5713,7 @@ FROM Product;
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 得到按照product_id升序排序后计算出截至当前行的最高sale_price
+- [x] **A.** 得到按照product_id升序排序后计算出截至当前行的最高sale_price
 - [ ] **B.** 得到按照product_id升序排序后计算出截至当前行的最低sale_price
 - [ ] **C.** 得到按照当前行的最高sale_price
 - [ ] **D.** 得到按照product_id降序排序后计算出截至当前行的最高sale_price
@@ -5746,7 +5744,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE DepartmentID = NULL
-- [ ] **B.** WHERE DepartmentID IS NULL
+- [x] **B.** WHERE DepartmentID IS NULL
 - [ ] **C.** WHERE DepartmentID = 'NULL'
 - [ ] **D.** WHERE NULL(DepartmentID)
 
@@ -5776,7 +5774,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** DATE_DIFF()
-- [ ] **B.** DATEDIFF()
+- [x] **B.** DATEDIFF()
 - [ ] **C.** DIFF_DATE()
 - [ ] **D.** DAYS_BETWEEN()
 
@@ -5805,7 +5803,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT CustomerID, MAX(SaleDate) FROM Sales GROUP BY CustomerID
+- [x] **A.** SELECT CustomerID, MAX(SaleDate) FROM Sales GROUP BY CustomerID
 - [ ] **B.** SELECT CustomerID, SaleDate FROM Sales ORDER BY SaleDate DESC
 - [ ] **C.** SELECT CustomerID, MAX(SaleDate) FROM Sales WHERE CustomerID IS NOT NULL
 - [ ] **D.** SELECT CustomerID, SaleDate FROM Sales GROUP BY CustomerID HAVING MAX(SaleDate)
@@ -5835,7 +5833,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** EXISTS在子查询结果大时更高效，因为提前终止扫描
+- [x] **A.** EXISTS在子查询结果大时更高效，因为提前终止扫描
 - [ ] **B.** IN始终比EXISTS高效，因IN可缓存结果集
 - [ ] **C.** IN适合返回单列的场景，EXISTS需要多列匹配
 - [ ] **D.** 两者性能差异只取决于索引设计
@@ -5865,7 +5863,7 @@ A选项正确：EXISTS子查询在找到第一个匹配行时即可终止扫描�
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** ALTER TABLE ADD COLUMN
+- [x] **A.** ALTER TABLE ADD COLUMN
 - [ ] **B.** INSERT INTO COLUMN
 - [ ] **C.** MODIFY TABLE
 - [ ] **D.** ADD NEW COLUMN
@@ -5896,7 +5894,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** DELETE TABLE
-- [ ] **B.** DROP TABLE
+- [x] **B.** DROP TABLE
 - [ ] **C.** REMOVE TABLE
 - [ ] **D.** ERASE TABLE
 
@@ -5928,7 +5926,7 @@ ________________________________________
 - [ ] **A.** 视图本身不存储实际数据
 - [ ] **B.** 对简单视图的更新操作可映射到基表
 - [ ] **C.** 视图可简化复杂查询但可能降低性能
-- [ ] **D.** 创建视图总会提高查询速度
+- [x] **D.** 创建视图总会提高查询速度
 
 **我的回答**：
 
@@ -6004,7 +6002,7 @@ FROM
     ) longest_time_name
 FROM
     overtime_table;
-- [ ] **C.** SELECT
+- [x] **C.** SELECT
     employee_name,
     department,
     hours,
@@ -6119,7 +6117,7 @@ FROM
 **选项**（勾选你的答案）：
 
 - [ ] **A.** DELETE
-- [ ] **B.** DROP
+- [x] **B.** DROP
 - [ ] **C.** CLEAR
 - [ ] **D.** REMOVE
 
@@ -6160,7 +6158,7 @@ DROP命令的基本语法是:DROP TABLE 表名;
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT MONTH(create_date), SUM(amount) FROM orders WHERE YEAR(create_date)=2023 GROUP BY MONTH(create_date) HAVING SUM(amount) > 100000
+- [x] **A.** SELECT MONTH(create_date), SUM(amount) FROM orders WHERE YEAR(create_date)=2023 GROUP BY MONTH(create_date) HAVING SUM(amount) > 100000
 - [ ] **B.** SELECT MONTH(create_date), amount FROM orders WHERE YEAR(create_date)=2023 AND amount > 100000 GROUP BY MONTH(create_date)
 - [ ] **C.** SELECT create_date, SUM(amount) FROM orders WHERE create_date BETWEEN '2023-01-01' AND '2023-12-31' GROUP BY create_date HAVING SUM(amount) > 100000
 - [ ] **D.** SELECT MONTH(create_date), SUM(amount) FROM orders WHERE YEAR(create_date)=2023 ORDER BY SUM(amount) DESC LIMIT 1
@@ -6190,7 +6188,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** （‘T0203’，‘刘刚’，NULL，NULL，‘IS’）
+- [x] **A.** （‘T0203’，‘刘刚’，NULL，NULL，‘IS’）
 - [ ] **B.** （ NULL， ‘王芳’，‘女’，‘1200’，‘CS’）
 - [ ] **C.** （‘T0111’，NULL，‘男’，23，‘MA’）
 - [ ] **D.** （‘T0101’，‘李华’，男，2100,‘EN’）
@@ -6255,7 +6253,7 @@ D选项错误:SDEPT值为'EN',不在check约束规定的'IS','MA','CS'范围内
 FROM (
     SELECT t2.*
     FROM (
-        SELECT  university, COUNT(*) AS c1
+        SELECT  university, COUNT(\*) AS c1
         FROM  user_profile
         GROUP BY  university
         HAVING c1 > 1
@@ -6272,7 +6270,7 @@ LEFT JOIN  user_profile t4 ON t3.id = t4.id;
 FROM (
     SELECT t2.*
     FROM (
-        SELECT  university, COUNT(*) AS c1
+        SELECT  university, COUNT(\*) AS c1
         FROM  user_profile
         GROUP BY  university
         HAVING c1 > 1
@@ -6285,11 +6283,11 @@ FROM (
     ON t1.university = t2.university
 ) t3
 INNER JOIN  user_profile t4 ON t3.id = t4.id;
-- [ ] **C.** SELECT t4.*
+- [x] **C.** SELECT t4.*
 FROM (
     SELECT t2.*
     FROM (
-        SELECT  university, COUNT(*) AS c1
+        SELECT  university, COUNT(\*) AS c1
         FROM  user_profile
         GROUP BY  university
         HAVING c1 > 1
@@ -6306,7 +6304,7 @@ RIGHT JOIN  user_profile t4 ON t3.id = t4.id;
 FROM (
     SELECT t2.*
     FROM (
-        SELECT  university, COUNT(*) AS c1
+        SELECT  university, COUNT(\*) AS c1
         FROM  user_profile
         GROUP BY  university
         HAVING c1 > 1
@@ -6391,7 +6389,7 @@ RIGHT JOIN  user_profile t4 ON t3.id = t4.id;
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** BEGIN TRANSACTION; SELECT * FROM products WHERE stock < 10 FOR UPDATE;
+- [x] **A.** BEGIN TRANSACTION; SELECT * FROM products WHERE stock < 10 FOR UPDATE;
 - [ ] **B.** LOCK TABLE products IN EXCLUSIVE MODE WHERE stock < 10;
 - [ ] **C.** UPDATE products SET stock = stock - 1 WHERE stock < 10;
 - [ ] **D.** CREATE INDEX idx_low_stock ON products(stock) WHERE stock < 10;
@@ -6422,7 +6420,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 比003号商铺中某个商品的价格高
-- [ ] **B.** 比003号商铺中所有商品的价格高
+- [x] **B.** 比003号商铺中所有商品的价格高
 - [ ] **C.** 比003号商铺所有商品价格之和高
 - [ ] **D.** 语法错误
 
@@ -6459,7 +6457,7 @@ ________________________________________
 
 - [ ] **A.** 在price字段创建单列索引
 - [ ] **B.** 在created_at字段创建单列索引
-- [ ] **C.** 创建复合索引(category, price, created_at)
+- [x] **C.** 创建复合索引(category, price, created_at)
 - [ ] **D.** 创建复合索引(category, created_at, price)
 
 **我的回答**：
@@ -6490,7 +6488,7 @@ ________________________________________
 - [ ] **A.** 第二范式要求消除非主属性对主键的部分依赖
 - [ ] **B.** 第三范式要求消除非主属性间的传递依赖
 - [ ] **C.** 满足第三范式的表一定满足第一和第二范式
-- [ ] **D.** 为提升查询性能，建议总是优先遵循三范式
+- [x] **D.** 为提升查询性能，建议总是优先遵循三范式
 
 **我的回答**：
 
@@ -6520,7 +6518,7 @@ ________________________________________
 - [ ] **A.** 立即返回9
 - [ ] **B.** 等待第一个事务提交后返回10
 - [ ] **C.** 等待第一个事务提交后返回9
-- [ ] **D.** 立即返回10
+- [x] **D.** 立即返回10
 
 **我的回答**：
 
@@ -6588,7 +6586,7 @@ ________________________________________
 
 - [ ] **A.** NULL
 - [ ] **B.** PRIMARY KEY
-- [ ] **C.** UNIQUE
+- [x] **C.** UNIQUE
 - [ ] **D.** FOREIGN KEY
 
 **我的回答**：
@@ -6633,7 +6631,7 @@ SQL中的视图(VIEW)本质上是什么？
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 物理存储的数据副本表
-- [ ] **B.** 基于SELECT查询定义的虚拟逻辑表
+- [x] **B.** 基于SELECT查询定义的虚拟逻辑表
 - [ ] **C.** 用于临时存储中间结果的表
 - [ ] **D.** 索引结构的另一种形式
 
