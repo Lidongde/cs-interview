@@ -190,7 +190,16 @@ python nowcoder_crawler.py --only-md
 ### 输出
 
 - `nowcoder_data/{tagId}_{tagName}.json` — 题目原始数据
-- `nowcoder_data/output/{tagName}.md` — 交互式 Markdown 文档
+- `nowcoder_data/output/{tagName}.md` — 交互式 Markdown 文档（题数 ≤ 300）
+- `nowcoder_data/output/{tagName}-NN.md` — 题数超过 300 时均衡拆出的分册
+- `nowcoder_data/output/README.md` — 分册总目录
+
+单册题数上限 300（见 `nowcoder_md_parts.py` 的 `MAX_QUESTIONS_PER_FILE`）。
+分册命名 `{tagName}-01.md`、`{tagName}-02.md`…，题号与锚点全局连续，
+`q-{tagName}-{题号}` 在任何分册里都指向同一题。
+
+> ⚠️ `--only-md` 会**从 JSON 重建**全部 MD，覆盖手工勾选的答案。
+> 需要保留手工修改时，请用 `python nowcoder_split_md.py`（只切片，不重建）。
 
 交互式功能：
 - ✅ 勾选选项自测（`- [ ]` task list）

@@ -6663,7 +6663,7 @@ SQL中的视图(VIEW)本质上是基于SELECT查询定义的虚拟表，它不�
 
 - [ ] **A.** UPDATE books SET shelf = shelf - 2 WHERE type IS 'tool';
 - [ ] **B.** INSERT books SET shelf = shelf - 2 WHERE type IS 'tool';
-- [ ] **C.** UPDATE books SET shelf = shelf - 2 WHERE type = 'tool';
+- [x] **C.** UPDATE books SET shelf = shelf - 2 WHERE type = 'tool';
 - [ ] **D.** UPDATE books INTO shelf = shelf - 2 WHERE type = 'tool';
 
 **我的回答**：
@@ -6700,7 +6700,7 @@ CREATE TABLE `student_table` (
 
 - [ ] **A.** SELECT * FROM student_table WHERE created_time < '2022-01-01' ;
 - [ ] **B.** SELECT * FROM student_table WHERE created_time <= '2021-12-31' ;
-- [ ] **C.** SELECT * FROM student_table WHERE  substr(created_time,1,10) < '2022';
+- [x] **C.** SELECT * FROM student_table WHERE  substr(created_time,1,10) < '2022';
 - [ ] **D.** SELECT * FROM student_table WHERE created_time < '2022-01-01 00:00:00' ;
 - [ ] **E.** SELECT * FROM student_table WHERE created_time < substr('2020-02-11 22:06:17',1,10);
 
@@ -6711,16 +6711,17 @@ ________________________________________
 <details>
 <summary>💡 点击查看答案与解析</summary>
 
-**爬虫提交的答案**：SELECT * FROM student_table WHERE created_time < '2022-01-01' ;（仅用于触发解析，不一定正确）
+**爬虫提交的答案**：SELECT * FROM student_table WHERE created_time 小于 '2022-01-01' ;（仅用于触发解析，不一定正确）
 
 **官方解析**：
 
 选C;    rows：MySQL估算会扫描的行数，数值越小越好。    key：表示MySQL实际采用哪个索引来优化对该表的访问。如果没有使用索引，则该列是 NULL。    
        Using index：使用索引覆盖扫描来返回记录，直接从索引中过滤不需要的记录并返回命中的结果。这是在MySQL服务器层完成的，但无须再回表查询记录。效率较高。
  Using Where：从数据表中返回数据，然后过滤不满足条件的记录。这在MySQL服务器层完成，MySQL需要先从数据表读出记录然后过滤。效率较低。       using index condition(有条件的使用索引)：条件中出现了多个索引列，但是有部分列无法使用索引，会先查出满足部分索引列条件的记录，再把这些记录下推到存储引擎层，筛选之后再进行回表，这样回表时需要查找的数据就更少。效率中等。       
-      ABDE的Extra均是【Using index condition】且key是index_created_time，表示用到了索引，并且rows都比C的25小；     C的Extra均是【Using where】且key是NULL，表示没用到索引，并且rows是25；相比则效率最慢；     如果是[WHERE  year(created_time) < '2022';] 也用不到索引。    **对索引字段用函数筛选时，索引会失效；**    
+      ABDE的Extra均是【Using index condition】且key是index_created_time，表示用到了索引，并且rows都比C的25小；     C的Extra均是【Using where】且key是NULL，表示没用到索引，并且rows是25；相比则效率最慢；     如果是[WHERE  year(created_time) 小于 '2022';] 也用不到索引。    **对索引字段用函数筛选时，索引会失效；**    
+
 A
-mysql> explain SELECT * FROM student_table WHERE created_time < '2022-01-01' ;
+mysql> explain SELECT * FROM student_table WHERE created_time 小于 '2022-01-01' ;
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
 | id | select_type | table         | partitions | type  | possible_keys      | key                | key_len | ref  | rows | filtered | Extra                 |
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
@@ -6729,7 +6730,7 @@ mysql> explain SELECT * FROM student_table WHERE created_time < '2022-0
 1 row in set, 1 warning (0.00 sec)
 
 B
-mysql> explain SELECT * FROM student_table WHERE created_time <= '2021-12-31' ;
+mysql> explain SELECT * FROM student_table WHERE created_time 小于等于 '2021-12-31' ;
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
 | id | select_type | table         | partitions | type  | possible_keys      | key                | key_len | ref  | rows | filtered | Extra                 |
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
@@ -6738,7 +6739,7 @@ mysql> explain SELECT * FROM student_table WHERE created_time <= '2021-
 1 row in set, 1 warning (0.00 sec)
 
 C 没有使用索引，最慢
-mysql> explain SELECT * FROM student_table WHERE  substr(created_time,1,10) < '2022';
+mysql> explain SELECT * FROM student_table WHERE  substr(created_time,1,10) 小于 '2022';
 +----+-------------+---------------+------------+------+---------------+------+---------+------+------+----------+-------------+
 | id | select_type | table         | partitions | type | possible_keys | key  | key_len | ref  | rows | filtered | Extra       |
 +----+-------------+---------------+------------+------+---------------+------+---------+------+------+----------+-------------+
@@ -6754,7 +6755,7 @@ mysql> select substr('2020-02-11 22:06:17',1,10) ;
 1 row in set (0.00 sec)
 
 D
-mysql> explain SELECT * FROM student_table WHERE created_time < '2022-01-01 00:00:00' ;
+mysql> explain SELECT * FROM student_table WHERE created_time 小于 '2022-01-01 00:00:00' ;
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
 | id | select_type | table         | partitions | type  | possible_keys      | key                | key_len | ref  | rows | filtered | Extra                 |
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
@@ -6763,7 +6764,7 @@ mysql> explain SELECT * FROM student_table WHERE created_time < '2022-0
 1 row in set, 1 warning (0.00 sec)
 
 E
-mysql> explain SELECT * FROM student_table WHERE created_time < substr('2020-02-11 22:06:17',1,10);
+mysql> explain SELECT * FROM student_table WHERE created_time 小于 substr('2020-02-11 22:06:17',1,10);
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
 | id | select_type | table         | partitions | type  | possible_keys      | key                | key_len | ref  | rows | filtered | Extra                 |
 +----+-------------+---------------+------------+-------+--------------------+--------------------+---------+------+------+----------+-----------------------+
@@ -6789,8 +6790,8 @@ mysql> explain SELECT * FROM student_table WHERE created_time < substr(
 
 - [ ] **A.** UPDATE employee SET salary= salary+500 WHERE dept_id in (SELECT id FROM dept WHERE id=2 )
 - [ ] **B.** UPDATE employee SET salary= salary+500 WHERE id in (SELECT id FROM dept WHERE id=2 )
-- [ ] **C.** UPDATE employee e INNER JOIN dept dON e.dept_id = d.id SET salary= salary+500 WHERE d.id=2
-- [ ] **D.** UPDATE employee e LEFT JOIN dept dON e.dept_id = d.id SET salary= salary+500 WHERE d.id=2
+- [ ] **C.** UPDATE employee e INNER JOIN dept d ON e.dept_id = d.id SET salary= salary+500 WHERE d.id=2
+- [ ] **D.** UPDATE employee e LEFT JOIN dept d ON e.dept_id = d.id SET salary= salary+500 WHERE d.id=2
 
 **我的回答**：
 
@@ -6816,7 +6817,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 返回分组内的聚合值如总和或平均值。
-- [ ] **B.** 为分组内的每一行分配唯一行号，从1开始。
+- [x] **B.** 为分组内的每一行分配唯一行号，从1开始。
 - [ ] **C.** 计算表的总行数。
 - [ ] **D.** 对查询结果进行随机排序。
 
@@ -6846,7 +6847,7 @@ ROW_NUMBER()是SQL窗口函数，用于为分组（窗口）内的每一行分�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** SET TRANSACTION
-- [ ] **B.** SET CONSTRAINTS
+- [x] **B.** SET CONSTRAINTS
 - [ ] **C.** SERIALIZABLE
 - [ ] **D.** IMMEDIATE
 
@@ -6898,15 +6899,15 @@ ________________________________________
 
 - [ ] **A.** SELECT t2.*
 FROM (
-   SELECT university, COUNT(*) AS c1
+   SELECT university, COUNT(\*) AS c1
    FROM user_profile
    GROUP BY university
    HAVING c1 > 1
 ) t1
    LEFT JOIN user_profile t2 ON t1.university = t2.university;
-- [ ] **B.** SELECT t2.*
+- [x] **B.** SELECT t2.*
 FROM (
-   SELECT university, COUNT(*) AS c1
+   SELECT university, COUNT(\*) AS c1
    FROM user_profile
    GROUP BY university
 ) t1
@@ -6915,7 +6916,7 @@ FROM (
    AND c1 > 1;
 - [ ] **C.** SELECT t2.*
 FROM (
-   SELECT university, COUNT(*) AS c1
+   SELECT university, COUNT(\*) AS c1
    FROM user_profile
    GROUP BY university
 ) t1
@@ -6925,7 +6926,7 @@ WHERE c1 > 1;
 FROM (
    SELECT *
    FROM (
-      SELECT university, COUNT(*) AS c1
+      SELECT university, COUNT(\*) AS c1
       FROM user_profile
       GROUP BY university
    ) t1
@@ -6979,7 +6980,7 @@ B：
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 操作可以rollback
-- [ ] **B.** truncate删除可以重置自增字段的计数器
+- [x] **B.** truncate删除可以重置自增字段的计数器
 - [ ] **C.** drop删除是删除表的所有数据
 - [ ] **D.** delete删除是删除表的所有数据
 
@@ -7009,7 +7010,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 永久保存事务中的所有更改
-- [ ] **B.** 撤销当前事务中未提交的所有更改
+- [x] **B.** 撤销当前事务中未提交的所有更改
 - [ ] **C.** 提交事务并释放锁
 - [ ] **D.** 启动一个新的事务块
 
@@ -7040,7 +7041,7 @@ ________________________________________
 
 - [ ] **A.** m + n
 - [ ] **B.** m - n
-- [ ] **C.** m
+- [x] **C.** m
 - [ ] **D.** n
 
 **我的回答**：
@@ -7081,7 +7082,7 @@ D(n)错误:结果的行数取决于左表而不是右表,因此不可能是n。�
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** UNION ALL配合CASE WHEN
+- [x] **A.** UNION ALL配合CASE WHEN
 - [ ] **B.** JOIN ON条件
 - [ ] **C.** WHERE多个OR条件
 - [ ] **D.** GROUP BY ROLLUP
@@ -7113,7 +7114,7 @@ PreparedStatement 防止 SQL 注入的主要机制是？
 
 - [ ] **A.** 参数自动转义
 - [ ] **B.** 编译时语法检查
-- [ ] **C.** 参数值与 SQL 指令分离处理
+- [x] **C.** 参数值与 SQL 指令分离处理
 - [ ] **D.** 强制事务隔离
 
 **我的回答**：
@@ -7142,7 +7143,7 @@ PreparedStatement 防止 SQL 注入的主要机制是通过参数值与 SQL 指�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 缺少 WHERE 条件
-- [ ] **B.** 函数导致索引失效
+- [x] **B.** 函数导致索引失效
 - [ ] **C.** 未指定排序字段
 - [ ] **D.** 表未分区
 
@@ -7173,7 +7174,7 @@ ________________________________________
 
 - [ ] **A.** REMOVE FROM EMP WHERE 姓名=黄华
 - [ ] **B.** DROP FROM EMP WHERE 姓名=‘黄华’
-- [ ] **C.** DELETE FROM EMP WHERE 姓名=‘黄华’
+- [x] **C.** DELETE FROM EMP WHERE 姓名=‘黄华’
 - [ ] **D.** DISCARD FROM EMP WHERE 姓名=黄华
 
 **我的回答**：
@@ -7209,7 +7210,7 @@ DELETE语句是SQL中专门用于删除数据的标准语法,格式为"DELETE FR
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 它要求数据库进行全表扫描
+- [x] **A.** 它要求数据库进行全表扫描
 - [ ] **B.** 它依赖于正则表达式解析
 - [ ] **C.** 它无法处理大小写敏感数据
 - [ ] **D.** 它增加了编译时间
@@ -7241,7 +7242,7 @@ LIKE操作符以通配符开头（如LIKE '%keyword'）时，数据库无法有�
 
 - [ ] **A.** BEGIN; UPDATE accounts SET balance=balance-100 WHERE id='A'; COMMIT; UPDATE accounts SET balance=balance+100 WHERE id='B';
 - [ ] **B.** BEGIN; SAVEPOINT s1; UPDATE... ROLLBACK TO s1;
-- [ ] **C.** BEGIN; UPDATE accounts SET balance=balance-100 WHERE id='A'; UPDATE accounts SET balance=balance+100 WHERE id='B'; COMMIT;
+- [x] **C.** BEGIN; UPDATE accounts SET balance=balance-100 WHERE id='A'; UPDATE accounts SET balance=balance+100 WHERE id='B'; COMMIT;
 - [ ] **D.** SET autocommit=0; UPDATE... WHERE id='A'; UPDATE... WHERE id='B';
 
 **我的回答**：
@@ -7271,7 +7272,7 @@ MySQL 中有一张订单表（order_info_table)，其中有字段"create_time"�
 
 - [ ] **A.** SELECT * FROM order_info_table where DATE_SUB(CURDATE(), INTERVAL 30 DAY) <= date(create_time)
 - [ ] **B.** SELECT * FROM order_info_table WHERE create_time = DATE_FORMAT(CURDATE(),'%Y%m')
-- [ ] **C.** SELECT * FROM order_info_table WHERE DATE_FORMAT(create_time,'%Y%m') = DATE_FORMAT(CURDATE(),'%Y%m')
+- [x] **C.** SELECT * FROM order_info_table WHERE DATE_FORMAT(create_time,'%Y%m') = DATE_FORMAT(CURDATE(),'%Y%m')
 - [ ] **D.** SELECT * FROM order_info_table WHERE DATE_FORMAT(create_time,'%m') = DATE_FORMAT(CURDATE(),'%m')
 
 **我的回答**：
@@ -7281,7 +7282,7 @@ ________________________________________
 <details>
 <summary>💡 点击查看答案与解析</summary>
 
-**爬虫提交的答案**：SELECT * FROM order_info_table where DATE_SUB(CURDATE(), INTERVAL 30 DAY) <= date(create_time)（仅用于触发解析，不一定正确）
+**爬虫提交的答案**：SELECT * FROM order_info_table where DATE_SUB(CURDATE(), INTERVAL 30 DAY) 小于等于 date(create_time)（仅用于触发解析，不一定正确）
 
 **官方解析**：
 
@@ -7303,7 +7304,7 @@ A选项是统计30天内的数据，不是本月
 
 - [ ] **A.** 窗口函数必须与GROUP BY子句配合使用
 - [ ] **B.** 窗口函数的结果会折叠多行数据为单行输出
-- [ ] **C.** OVER()子句是窗口函数的核心组成部分
+- [x] **C.** OVER()子句是窗口函数的核心组成部分
 - [ ] **D.** RANK()函数与ROW_NUMBER()函数计算结果完全相同
 
 **我的回答**：
@@ -7369,7 +7370,7 @@ Categories
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT category_name, SUM(quantity * unit_price) AS sales_amount FROM Products JOIN Categories ON Products.category_id = Categories.category_id JOIN Sales ON Products.product_id = Sales.product_id GROUP BY category_name;
+- [x] **A.** SELECT category_name, SUM(quantity * unit_price) AS sales_amount FROM Products JOIN Categories ON Products.category_id = Categories.category_id JOIN Sales ON Products.product_id = Sales.product_id GROUP BY category_name;
 - [ ] **B.** SELECT category_name, COUNT(quantity * unit_price) AS sales_amount FROM Products JOIN Categories ON Products.category_id = Categories.category_id JOIN Sales ON Products.product_id = Sales.product_id GROUP BY category_name;
 - [ ] **C.** SELECT category_name, SUM(quantity) AS sales_amount FROM Products JOIN Categories ON Products.category_id = Categories.category_id JOIN Sales ON Products.product_id = Sales.product_id GROUP BY category_name;
 - [ ] **D.** SELECT category_name FROM Categories WHERE category_id IN   (SELECT category_id FROM Products    WHERE product_id IN      (SELECT product_id FROM Sales));
@@ -7400,7 +7401,7 @@ ________________________________________
 - [ ] **A.** UNIQUE
 - [ ] **B.** ALL
 - [ ] **C.** EXCEPT
-- [ ] **D.** DISTINCT
+- [x] **D.** DISTINCT
 
 **我的回答**：
 
@@ -7441,7 +7442,7 @@ DISTINCT必须紧跟在SELECT关键字之后,可以作用于单列或多列,是�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 提升批量更新的执行速度
-- [ ] **B.** 实现部分数据更新回退而无需回滚整个事务
+- [x] **B.** 实现部分数据更新回退而无需回滚整个事务
 - [ ] **C.** 避免死锁情况发生
 - [ ] **D.** 强制执行数据约束检查
 
@@ -7472,7 +7473,7 @@ ________________________________________
 
 - [ ] **A.** 使用GROUP BY category后TOP 3子查询
 - [ ] **B.** 对全表按价格降序排序后程序分组处理
-- [ ] **C.** 使用窗口函数ROW_NUMBER() OVER(PARTITION BY category ORDER BY price DESC)
+- [x] **C.** 使用窗口函数ROW_NUMBER() OVER(PARTITION BY category ORDER BY price DESC)
 - [ ] **D.** 为每个品类单独执行一次ORDER BY price LIMIT 3
 
 **我的回答**：
@@ -7486,7 +7487,7 @@ ________________________________________
 
 **官方解析**：
 
-题目要求列出各品类中价格排名前3的产品的最优解决方案。选项C使用窗口函数ROW_NUMBER() OVER(PARTITION BY category ORDER BY price DESC)是最优方法，因为它能在单个SQL查询中为每个品类高效计算排名并过滤行号<=3，性能高且符合数据库最佳实践。其他选项均非最优：选项A的'GROUP BY category后TOP 3子查询'在标准SQL中无法直接实现每个品类的多行排名（GROUP BY通常用于聚合，非排名子查询需要额外处理，效率低）；选项B的'对全表按价格降序排序后程序分组处理'需全表排序和外部程序处理，效率低下；选项D的'为每个品类单独执行一次ORDER BY price LIMIT 3'会导致多次数据库查询（品类多时查询次数剧增），性能差。题目文字、专业名词和逻辑均无误，无矛盾或错误。
+题目要求列出各品类中价格排名前3的产品的最优解决方案。选项C使用窗口函数ROW_NUMBER() OVER(PARTITION BY category ORDER BY price DESC)是最优方法，因为它能在单个SQL查询中为每个品类高效计算排名并过滤行号 小于等于 3，性能高且符合数据库最佳实践。其他选项均非最优：选项A的'GROUP BY category后TOP 3子查询'在标准SQL中无法直接实现每个品类的多行排名（GROUP BY通常用于聚合，非排名子查询需要额外处理，效率低）；选项B的'对全表按价格降序排序后程序分组处理'需全表排序和外部程序处理，效率低下；选项D的'为每个品类单独执行一次ORDER BY price LIMIT 3'会导致多次数据库查询（品类多时查询次数剧增），性能差。题目文字、专业名词和逻辑均无误，无矛盾或错误。
 
 </details>
 
@@ -7502,7 +7503,7 @@ ________________________________________
 
 - [ ] **A.** ALTER TABLE products ADD status VARCHAR(10) DEFAULT 'online';
 - [ ] **B.** ALTER TABLE products ADD status BOOLEAN DEFAULT TRUE;
-- [ ] **C.** ALTER TABLE products ADD status ENUM('online','offline') DEFAULT 'online';
+- [x] **C.** ALTER TABLE products ADD status ENUM('online','offline') DEFAULT 'online';
 - [ ] **D.** 创建状态字典表并通过外键关联
 
 **我的回答**：
@@ -7531,7 +7532,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE
-- [ ] **B.** HAVING
+- [x] **B.** HAVING
 - [ ] **C.** FILTER
 - [ ] **D.** LIMIT
 
@@ -7562,7 +7563,7 @@ ________________________________________
 
 - [ ] **A.** RANK() OVER (ORDER BY salary)
 - [ ] **B.** ROW_NUMBER() OVER (ORDER BY salary)
-- [ ] **C.** RANK() OVER (PARTITION BY department_id ORDER BY salary DESC)
+- [x] **C.** RANK() OVER (PARTITION BY department_id ORDER BY salary DESC)
 - [ ] **D.** COUNT() OVER (PARTITION BY department_id)
 
 **我的回答**：

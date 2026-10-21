@@ -58,6 +58,20 @@ import os, sys, json, re, time, argparse, hashlib, urllib.parse
 from datetime import datetime
 from curl_cffi import requests
 
+# 分册规则与迁移脚本共用同一套实现
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nowcoder_md_parts import (
+    INDEX_FILENAME,
+    MAX_QUESTIONS_PER_FILE,
+    build_header,
+    build_index_readme,
+    build_toc_heading,
+    build_toc_tail,
+    part_filename,
+    slugify,
+    split_ranges,
+)
+
 # =====================================================================
 #  配置
 # =====================================================================
@@ -738,7 +752,6 @@ def build_question_md(q, idx, tag_name):
     anchor = f'q-{tag_name}-{idx}'
     lines.append(f'<a id="{anchor}"></a>')
     lines.append(f'### 第 {idx} 题  [{qtype}]')
-
     lines.append(f'> 标签：`{tag_name}` ｜ 类型：`{qtype}`')
     content = q.get('content') or q.get('title', '')
     lines.append('')
@@ -797,44 +810,73 @@ def build_question_md(q, idx, tag_name):
     return '\n'.join(lines)
 
 
-def build_tag_md(tag_name, questions):
-    """生成一个标签的完整 Markdown 文档"""
-    slug = re.sub(r'[^\w\u4e00-\u9fff]', '-', tag_name).strip('-')
-    lines = [
-        f'# 📝 {tag_name} 专项练习',
-        '',
-        f'> 共 {len(questions)} 题 ｜ 牛客网爬取 ｜ {datetime.now().strftime("%Y-%m-%d")}',
-        f'> 交互功能：勾选选项自测 → 写下回答 → 点击展开答案解析',
-        '',
-        '## 📊 进度统计',
-        '',
-        '| 指标 | 数值 |',
-        '|------|------|',
-        f'| 总题数 | {len(questions)} |',
-        '| 已练习 | <span id="done-count">0</span> |',
-        '| 已掌握 | <span id="mastered-count">0</span> |',
-        '| 正确率 | <span id="accuracy">—</span> |',
-        '',
-        f'> 💡 进度数据保存在浏览器 localStorage（key: `nowcoder_{slug}`）',
-        '',
-        '---',
-        '',
-        '## 📑 目录',
-        '',
-    ]
+def build_tag_md_parts(tag_name, questions, date_str=None):
+    """生成一个标签的分册 Markdown。
 
-    for i, q in enumerate(questions, 1):
-        title_short = (q.get('title', ''))[:40].replace('\n', ' ')
-        lines.append(f'{i}. [{title_short}](#q-{slug}-{i})')
+    题数超过 MAX_QUESTIONS_PER_FILE 时均衡拆成多份，每份题数不超过上限。
+    返回 [(文件名, 内容), ...]，文件名与内容均为 str。
+    """
+    slug = slugify(tag_name)
+    total = len(questions)
+    date_str = date_str or datetime.now().strftime('%Y-%m-%d')
 
-    lines.append('')
-    lines.append('---')
-    lines.append('')
+    ranges = split_ranges(total, MAX_QUESTIONS_PER_FILE)
+    part_count = len(ranges)
 
-    for i, q in enumerate(questions, 1):
-        lines.append(build_question_md(q, i, slug))
+    parts = []
+    for part_idx, (start, end) in enumerate(ranges, 1):
+        lines = build_header(tag_name, slug, part_idx, part_count,
+                             start, end, total, date_str)
 
-    return '\n'.join(lines), slug
+        lines += build_toc_heading()
+        for i in range(start, end + 1):
+            title_short = (questions[i - 1].get('title', ''))[:40].replace('\n', ' ')
+            lines.append(f'{i}. [{title_short}](#q-{slug}-{i})')
+        lines += build_toc_tail()
+
+        for i in range(start, end + 1):
+            lines.append(build_question_md(questions[i - 1], i, slug))
+
+        parts.append((part_filename(slug, part_idx, part_count), '\n'.join(lines)))
+    return parts, slug
+
+
+def write_tag_parts(tag_name, questions, md_dir=None):
+    """把一个标签写成分册文件，清理该 slug 的旧文件，返回 (slug, [(文件名, 题数)])。"""
+    md_dir = md_dir or MD_DIR
+    parts, slug = build_tag_md_parts(tag_name, questions)
+
+    written = []
+    for filename, content in parts:
+        with open(os.path.join(md_dir, filename), 'w', encoding='utf-8') as f:
+            f.write(content)
+        written.append(filename)
+
+    # 清理该 slug 的历史文件（旧单文件 / 题数变化后残留的分册）
+    for name in os.listdir(md_dir):
+        if not name.endswith('.md') or name == INDEX_FILENAME:
+            continue
+        if name in written:
+            continue
+        if name == f'{slug}.md' or re.match(rf'^{re.escape(slug)}-\d{{2}}\.md$', name):
+            os.remove(os.path.join(md_dir, name))
+
+    counts = []
+    for filename, (start, end) in zip(written,
+                                      split_ranges(len(questions), MAX_QUESTIONS_PER_FILE)):
+        counts.append((filename, end - start + 1))
+    return slug, counts
+
+
+def fill_index_ranges(rows):
+    """给索引行补上题号范围（从写出的文件里回读锚点）。"""
+    for r in rows:
+        path = os.path.join(MD_DIR, r['filename'])
+        nums = [int(m) for m in re.findall(r'<a id="q-[^"]+-(\d+)"></a>',
+                                         open(path, encoding='utf-8').read())]
+        if nums:
+            r['start'], r['end'] = min(nums), max(nums)
+    return rows
 
 
 def run_convert(target_names=None):
@@ -851,6 +893,7 @@ def run_convert(target_names=None):
         return
 
     generated = 0
+    index_rows = []
     for jf in sorted(json_files):
         m = re.match(r'(?:\d+_)?(.+)', jf.replace('.json', ''))
         tag_name = m.group(1) if m else jf.replace('.json', '')
@@ -863,49 +906,24 @@ def run_convert(target_names=None):
             continue
 
         print(f'📄 生成: {tag_name} ({len(questions)} 题)...')
-        md, slug = build_tag_md(tag_name, questions)
-        out_path = os.path.join(MD_DIR, f'{slug}.md')
-        with open(out_path, 'w', encoding='utf-8') as f:
-            f.write(md)
+        slug, counts = write_tag_parts(tag_name, questions)
         generated += 1
-        print(f'  ✅ {slug}.md ({len(md)} 字符)')
+        part_count = len(counts)
+        for i, (filename, cnt) in enumerate(counts, 1):
+            print(f'  ✅ {filename} ({cnt} 题)')
+            index_rows.append({
+                'tag': tag_name, 'filename': filename, 'count': cnt,
+                'start': None, 'end': None, 'part_idx': i, 'part_count': part_count,
+            })
 
     # 定向模式：只输出本次爬到的标签，不动 README 和其他文件
     if target_names is not None:
         print(f'\n✅ 完成！本次生成 {generated} 个标签的 MD（未改动其他文件）')
         return
 
-    # 生成 README
-    readme = f"""# 牛客网专项练习题集
-
-> 爬取时间：{datetime.now().strftime("%Y-%m-%d")}
-> 数据来源：nowcoder.com 专项练习
-
-## 题集
-
-| 标签 | 文件 |
-|------|------|
-"""
-    for jf in sorted(json_files):
-        m = re.match(r'(?:\d+_)?(.+)', jf.replace('.json', ''))
-        name = m.group(1) if m else jf
-        readme += f"| {name} | `{name}.md` |\n"
-
-    readme += """
-## 交互功能说明
-
-- **勾选选项**：点击选项前的方框勾选你的答案
-- **填写回答**：在"我的回答"下划线处写下思路
-- **查看答案**：点击"💡 点击查看答案与解析"展开
-- **进度统计**：顶部表格显示练习进度（需支持 localStorage 的编辑器）
-
-## 难度与类型
-
-- [单选] 单选题
-- [多选] 多选题
-- [判断] 判断题
-"""
-    with open(os.path.join(MD_DIR, 'README.md'), 'w', encoding='utf-8') as f:
+    # 生成 README 索引（题号范围从实际写出的文件里回读）
+    readme = build_index_readme(fill_index_ranges(index_rows), datetime.now().strftime('%Y-%m-%d'))
+    with open(os.path.join(MD_DIR, INDEX_FILENAME), 'w', encoding='utf-8') as f:
         f.write(readme)
     print(f'\n✅ 全部完成！文件保存在 {MD_DIR}/')
 
