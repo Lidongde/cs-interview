@@ -6,8 +6,8 @@
  * - 一切失败都要落到用户可见的明确文案（不允许"未知错误"），错误分类交给 UI 层：
  *   `ConflictError` = 冲突（可走"备份远端 + 带新 sha 覆盖"流程），其他 `Error` = 一般失败。
  *
- * 重试：网络错误与 403/429 限流按 1s/2s/4s 退避自动重试，最多 3 次；其余 4xx 不重试
- * （重试 4xx 只会把明确的"没权限/参数错"拖成慢速失败）。
+ * 重试：网络错误与限流（429 / 带限流头的 403）按 1s/2s/4s 退避自动重试，最多 3 次；
+ * 其余 4xx 不重试（重试 4xx 只会把明确的"没权限/参数错"拖成慢速失败）。
  */
 
 import type { CommitResult, FileDoc, GitHubClient, TreeEntry } from './types'
@@ -61,11 +61,78 @@ function encodePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/')
 }
 
+/**
+ * ref（分支名/tag/commit）编码：保留 `/`。
+ *
+ * GitHub 的 git/trees、contents 接口把 ref 当路径的一部分，
+ * `feature/x` 编码成 `feature%2Fx` 会让服务端按字面名查找而 404。
+ */
+function encodeRef(ref: string): string {
+  return encodeURIComponent(ref).replace(/%2F/gi, '/')
+}
+
+/**
+ * base64 → 文本（UTF-8 安全）。
+ *
+ * GitHub contents 接口的 JSON 信封里 `content` 是 base64（带换行），
+ * 解码时必须先过 TextDecoder，否则中文会变成乱码。
+ */
+function decodeBase64Utf8(base64: string): string {
+  const binary = atob(base64.replace(/\s+/g, ''))
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
+/**
+ * 识别 contents 接口的 JSON 信封。
+ *
+ * 正常情况我们用 `Accept: application/vnd.github.raw` 拿纯文本；
+ * 但只要服务端没按 raw 协商（例如中间有代理改写 Accept），返回的就是
+ * `{ content: "<base64>", encoding: "base64", sha }` 信封——
+ * 不识别就会把整段 JSON 当成 Markdown 内容返回。
+ * 只认 `encoding === 'base64'` 且 content/sha 是字符串的信封，普通 JSON 文档不受影响。
+ */
+function parseContentEnvelope(text: string): { content: string; sha: string } | null {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(text) as {
+      encoding?: unknown
+      content?: unknown
+      sha?: unknown
+    }
+    if (parsed?.encoding !== 'base64' || typeof parsed.content !== 'string') return null
+    return {
+      content: parsed.content,
+      sha: typeof parsed.sha === 'string' ? parsed.sha : '',
+    }
+  } catch {
+    return null
+  }
+}
+
 /** 从 ETag 头里取 blob sha（GitHub 对 raw 内容返回 `"<blob sha>"`） */
 function shaFromEtag(etag: string | null): string {
   if (!etag) return ''
   const matched = /^(?:W\/)?"([0-9a-fA-F]{40})"$/.exec(etag.trim())
   return matched ? matched[1] : ''
+}
+
+/**
+ * 树条目守卫：挡住 null / 畸形条目。
+ *
+ * GitHub 树接口正常只会给 blob/tree（子模块为 commit），但直接 `entry.type`
+ * 读一个 null 元素会抛裸 `TypeError: Cannot read properties of null`，
+ * 用户看到的是崩溃而不是可读文案。
+ */
+function isTreeEntry(value: unknown): value is TreeEntry {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as { path?: unknown; type?: unknown; sha?: unknown }
+  return (
+    typeof entry.path === 'string' &&
+    typeof entry.sha === 'string' &&
+    (entry.type === 'blob' || entry.type === 'tree')
+  )
 }
 
 interface RequestOptions {
@@ -75,10 +142,29 @@ interface RequestOptions {
 }
 
 /**
+ * 是否属于"限流"，值得退避重试。
+ *
+ * GitHub 的 403 有两类，必须区分（否则权限类 403 会白等 1+2+4=7 秒）：
+ * - 限流 403：主限流带 `x-ratelimit-remaining: 0`，次级/abuse 限流带 `retry-after`；
+ * - 权限 403：PAT 缺 `Contents: Write`、`Resource not accessible by integration`、
+ *   SAML/组织策略拒绝等，两个头都没有 → 属于"4xx 其他错误"，立即失败不重试。
+ *
+ * 只读响应头，不消费 body（422 的 body 读取路径不受影响）。
+ */
+function isRateLimited(response: Response): boolean {
+  if (response.status === 429) return true
+  if (response.status !== 403) return false
+  return (
+    response.headers.get('x-ratelimit-remaining') === '0' ||
+    response.headers.get('retry-after') !== null
+  )
+}
+
+/**
  * 带重试的 fetch。
  *
- * - 网络异常（fetch reject）与 403/429 走 1s/2s/4s 退避，最多 3 次；
- * - 其余状态码直接返回给调用方做错误映射。
+ * - 网络异常（fetch reject）与限流（429 / 带限流头的 403）走 1s/2s/4s 退避，最多 3 次；
+ * - 其余状态码（含权限类 403）直接返回给调用方做错误映射。
  */
 async function request(token: string, url: string, options: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = {
@@ -103,10 +189,17 @@ async function request(token: string, url: string, options: RequestOptions = {})
       const reason = err instanceof Error ? err.message : String(err)
       throw new Error(`网络请求失败：${reason}`)
     }
-    if ((response.status === 403 || response.status === 429) && retried < RETRY_DELAYS_MS.length) {
-      await sleep(RETRY_DELAYS_MS[retried])
-      retried += 1
-      continue
+    if (isRateLimited(response)) {
+      if (retried < RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[retried])
+        retried += 1
+        continue
+      }
+      // 重试预算耗尽仍是限流：必须给出能直接展示给用户的文案，
+      // 不能只丢一个 "Forbidden 403" 让用户误以为是权限问题。
+      throw new Error(
+        `触发 GitHub 限流（${response.status}），已重试 ${RETRY_DELAYS_MS.length} 次仍失败，请稍后再试`,
+      )
     }
     return response
   }
@@ -150,7 +243,7 @@ async function toError(response: Response, withConflict: boolean): Promise<Error
  */
 export function githubClient(token: string): GitHubClient {
   async function listTree(repo: string, branch: string): Promise<TreeEntry[]> {
-    const url = `${API_BASE}/repos/${repoPath(repo)}/git/trees/${encodeURIComponent(
+    const url = `${API_BASE}/repos/${repoPath(repo)}/git/trees/${encodeRef(
       branch,
     )}?recursive=1`
     const response = await request(token, url, {
@@ -163,40 +256,56 @@ export function githubClient(token: string): GitHubClient {
     if (body?.truncated === true) {
       throw new Error('仓库树被 GitHub 截断（truncated=true），目录不完整，无法渲染完整仓库树')
     }
-    const tree = Array.isArray(body?.tree) ? (body?.tree as TreeEntry[]) : []
-    // 只会出现 blob/tree/commit（子模块为 commit）；只保留前两类以符合 TreeEntry 契约
-    return tree
-      .filter((entry) => entry.type === 'blob' || entry.type === 'tree')
-      .map((entry) => ({
-        path: entry.path,
-        type: entry.type,
-        size: entry.size,
-        sha: entry.sha,
-      }))
+    const rawTree = Array.isArray(body?.tree) ? (body?.tree as unknown[]) : []
+    // 畸形条目（null、缺 path/sha）与子模块（type=commit）一律丢弃，
+    // 既守住 TreeEntry 契约，也避免读 null 属性时抛裸 TypeError
+    return rawTree.filter(isTreeEntry).map((entry) => ({
+      path: entry.path,
+      type: entry.type,
+      size: typeof entry.size === 'number' ? entry.size : undefined,
+      sha: entry.sha,
+    }))
   }
 
   async function getFileRaw(repo: string, path: string, ref: string): Promise<FileDoc> {
     const encodedPath = encodePath(path)
-    const url = `${API_BASE}/repos/${repoPath(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`
+    const url = `${API_BASE}/repos/${repoPath(repo)}/contents/${encodedPath}?ref=${encodeRef(ref)}`
     const response = await request(token, url, {
       method: 'GET',
       headers: { Accept: 'application/vnd.github.raw' },
     })
     if (!response.ok) throw await toError(response, false)
 
-    const content = await response.text()
+    const rawText = await response.text()
+    let content = rawText
     let sha = shaFromEtag(response.headers.get('etag'))
+
+    // 服务端没按 raw 协商时返回 JSON 信封：解出真实内容与 sha（一次请求拿全）
+    const envelope = parseContentEnvelope(rawText)
+    if (envelope) {
+      content = decodeBase64Utf8(envelope.content)
+      if (!sha) sha = envelope.sha
+    }
+
     if (!sha) {
-      // ETag 缺失/非 blob sha：补一次元数据请求取 sha（PUT 乐观并发需要它）
+      // ETag 缺失/非 blob sha：补一次元数据请求取 sha（PUT 乐观并发需要它）。
+      // 取不到必须明确失败：静默返回 sha:'' 会让后续 PUT 退化成"新建文件"语义，
+      // 把真实问题伪装成 "Unprocessable Entity 422"。
       const metaResponse = await request(
         token,
-        `${API_BASE}/repos/${repoPath(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+        `${API_BASE}/repos/${repoPath(repo)}/contents/${encodedPath}?ref=${encodeRef(ref)}`,
         { method: 'GET', headers: { Accept: 'application/vnd.github+json' } },
       )
-      if (metaResponse.ok) {
-        const meta = await readJson(metaResponse)
-        sha = typeof meta?.sha === 'string' ? meta.sha : ''
+      if (!metaResponse.ok) {
+        const label = [metaResponse.statusText, metaResponse.status].filter(Boolean).join(' ')
+        throw new Error(`读取远端文件 sha 失败：${label || `HTTP ${metaResponse.status}`}`)
       }
+      const meta = await readJson(metaResponse)
+      const metaSha = typeof meta?.sha === 'string' ? meta.sha : ''
+      if (!metaSha) {
+        throw new Error('读取远端文件 sha 失败：GitHub 返回的元数据中没有 sha')
+      }
+      sha = metaSha
     }
     return { path, sha, content }
   }
@@ -228,10 +337,15 @@ export function githubClient(token: string): GitHubClient {
     const body = await readJson(response)
     const contentNode = body?.content as { sha?: string } | undefined
     const commitNode = body?.commit as { sha?: string; html_url?: string } | undefined
+    // content.sha 才是文件 blob 的新 sha（后续 PUT 乐观并发的凭据）；
+    // 缺失时不能兜底成空串——空串会被当成"新建文件"，下次推送就退化了。
+    const newSha = contentNode?.sha
+    if (typeof newSha !== 'string' || !newSha) {
+      throw new Error('GitHub 返回的提交结果缺少 sha，无法确认推送结果')
+    }
     return {
-      sha: contentNode?.sha ?? commitNode?.sha ?? (typeof body?.sha === 'string' ? body.sha : ''),
-      htmlUrl:
-        commitNode?.html_url ?? (typeof body?.html_url === 'string' ? body.html_url : ''),
+      sha: newSha,
+      htmlUrl: commitNode?.html_url ?? (typeof body?.html_url === 'string' ? body.html_url : ''),
     }
   }
 

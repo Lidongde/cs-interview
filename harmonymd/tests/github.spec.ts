@@ -21,11 +21,16 @@ function stubFetch(
   return calls
 }
 
-function json(body: unknown, status = 200, statusText = ''): Response {
+function json(
+  body: unknown,
+  status = 200,
+  statusText = '',
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     statusText,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
   })
 }
 
@@ -93,12 +98,41 @@ describe('githubClient.listTree', () => {
     expect(headers['X-GitHub-Api-Version']).toBe('2022-11-28')
   })
 
+  it('分支名含斜杠时保留斜杠（不被编码成 %2F），空格仍编码', async () => {
+    const calls = stubFetch(() => json({ tree: [] }))
+    await githubClient(TOKEN).listTree(REPO, 'feature/docs')
+    await githubClient(TOKEN).listTree(REPO, 'my branch')
+
+    expect(calls[0].url).toBe(
+      'https://api.github.com/repos/owner/name/git/trees/feature/docs?recursive=1',
+    )
+    expect(calls[1].url).toBe(
+      'https://api.github.com/repos/owner/name/git/trees/my%20branch?recursive=1',
+    )
+  })
+
   it('子模块（type=commit）条目被过滤，只留 blob/tree', async () => {
     stubFetch(() =>
       json({
         tree: [
           { path: 'a.md', type: 'blob', sha: 's1' },
           { path: 'submodule', type: 'commit', sha: 's2' },
+        ],
+      }),
+    )
+
+    const entries = await githubClient(TOKEN).listTree(REPO, 'main')
+
+    expect(entries).toEqual([{ path: 'a.md', type: 'blob', size: undefined, sha: 's1' }])
+  })
+
+  it('树条目畸形（null / 缺 path）被丢弃，不抛裸 TypeError', async () => {
+    stubFetch(() =>
+      json({
+        tree: [
+          null,
+          { path: 'a.md', type: 'blob', sha: 's1' },
+          { type: 'blob', sha: 's2' },
         ],
       }),
     )
@@ -137,6 +171,48 @@ describe('githubClient.getFileRaw', () => {
     )
   })
 
+  it('ref 含斜杠时保留斜杠', async () => {
+    const calls = stubFetch(
+      () => new Response('# 标题\n', { status: 200, headers: { etag: `"${SHA40}"` } }),
+    )
+
+    await githubClient(TOKEN).getFileRaw(REPO, 'RAG.md', 'feature/docs')
+
+    expect(calls[0].url).toBe(
+      'https://api.github.com/repos/owner/name/contents/RAG.md?ref=feature/docs',
+    )
+  })
+
+  it('服务端返回 JSON 信封（未按 raw 协商）时解码 base64 内容并取 sha', async () => {
+    const calls = stubFetch(() =>
+      json({
+        path: 'RAG.md',
+        sha: SHA40,
+        encoding: 'base64',
+        content: toBase64Utf8('# 标题\n正文\n'),
+      }),
+    )
+
+    const doc = await githubClient(TOKEN).getFileRaw(REPO, 'RAG.md', 'main')
+
+    expect(doc).toEqual({ path: 'RAG.md', sha: SHA40, content: '# 标题\n正文\n' })
+    expect(calls.length).toBe(1)
+  })
+
+  it('普通 JSON 文档不被误判为信封', async () => {
+    stubFetch(
+      () =>
+        new Response('{"hello":"world"}\n', {
+          status: 200,
+          headers: { etag: `"${SHA40}"` },
+        }),
+    )
+
+    const doc = await githubClient(TOKEN).getFileRaw(REPO, 'RAG.md', 'main')
+
+    expect(doc.content).toBe('{"hello":"world"}\n')
+  })
+
   it('ETag 缺失时回落到 JSON 元数据请求取 sha', async () => {
     const calls = stubFetch((_url, _init, index) =>
       index === 0
@@ -149,6 +225,29 @@ describe('githubClient.getFileRaw', () => {
     expect(doc.sha).toBe(SHA40)
     expect(doc.content).toBe('内容\n')
     expect(calls.length).toBe(2)
+  })
+
+  it('ETag 缺失且元数据请求失败时明确报错（不再静默返回 sha:""）', async () => {
+    const calls = stubFetch((_url, _init, index) =>
+      index === 0
+        ? new Response('内容\n', { status: 200 })
+        : json({ message: 'Forbidden' }, 403, 'Forbidden'),
+    )
+
+    await expect(githubClient(TOKEN).getFileRaw(REPO, 'RAG.md', 'main')).rejects.toThrow(
+      /读取远端文件 sha 失败/,
+    )
+    expect(calls.length).toBe(2)
+  })
+
+  it('ETag 缺失且元数据里没有 sha 时明确报错', async () => {
+    stubFetch((_url, _init, index) =>
+      index === 0 ? new Response('内容\n', { status: 200 }) : json({ path: 'RAG.md' }),
+    )
+
+    await expect(githubClient(TOKEN).getFileRaw(REPO, 'RAG.md', 'main')).rejects.toThrow(
+      /读取远端文件 sha 失败/,
+    )
   })
 
   it('非 2xx 抛 Error(statusText + status)', async () => {
@@ -232,6 +331,14 @@ describe('githubClient.putFile', () => {
     expect((err as Error).message).toBe('Unprocessable Entity 422')
   })
 
+  it('200 但响应体不是预期 JSON 时明确报错（不返回空 sha）', async () => {
+    stubFetch(() => new Response('not json', { status: 200 }))
+
+    await expect(
+      githubClient(TOKEN).putFile(REPO, 'RAG.md', 'x', 'oldsha', 'm', 'main'),
+    ).rejects.toThrow(/缺少 sha/)
+  })
+
   it('其他非 2xx → Error(statusText + status)', async () => {
     const calls = stubFetch(() => json({ message: 'nope' }, 500, 'Internal Server Error'))
 
@@ -263,11 +370,11 @@ describe('githubClient 重试策略', () => {
     expect(delaySpy.mock.calls.map((c) => c[1])).toEqual([1000, 2000, 4000])
   })
 
-  it('403 也走同一退避重试', async () => {
+  it('限流 403（带 x-ratelimit-remaining: 0）走退避重试', async () => {
     vi.useFakeTimers()
     const calls = stubFetch((_url, _init, index) =>
       index === 0
-        ? json({ message: 'rate limited' }, 403, 'Forbidden')
+        ? json({ message: 'rate limited' }, 403, 'Forbidden', { 'x-ratelimit-remaining': '0' })
         : json({ tree: [] }),
     )
 
@@ -277,6 +384,52 @@ describe('githubClient 重试策略', () => {
 
     expect(entries).toEqual([])
     expect(calls.length).toBe(2)
+  })
+
+  it('次级限流 403（带 retry-after）也走退避重试', async () => {
+    vi.useFakeTimers()
+    const calls = stubFetch((_url, _init, index) =>
+      index === 0
+        ? json({ message: 'secondary limit' }, 403, 'Forbidden', { 'retry-after': '60' })
+        : json({ tree: [] }),
+    )
+
+    const pending = githubClient(TOKEN).listTree(REPO, 'main')
+    await advance(1000)
+    const entries = await pending
+
+    expect(entries).toEqual([])
+    expect(calls.length).toBe(2)
+  })
+
+  it('限流重试预算耗尽后给出明确的限流文案（不返回裸 403）', async () => {
+    vi.useFakeTimers()
+    const calls = stubFetch(() => json({ message: 'rate limited' }, 429, 'Too Many Requests'))
+
+    const pending = githubClient(TOKEN).listTree(REPO, 'main')
+    const settled = pending.then(
+      () => null,
+      (err: unknown) => err,
+    )
+    await advance(1000)
+    await advance(2000)
+    await advance(4000)
+
+    const err = await settled
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/限流/)
+    expect((err as Error).message).not.toMatch(/Too Many Requests/)
+    expect(calls.length).toBe(4)
+  })
+
+  it('权限类 403（无限流头）不重试，立即失败', async () => {
+    vi.useFakeTimers()
+    const calls = stubFetch(() =>
+      json({ message: 'Resource not accessible by integration' }, 403, 'Forbidden'),
+    )
+
+    await expect(githubClient(TOKEN).listTree(REPO, 'main')).rejects.toThrow('Forbidden 403')
+    expect(calls.length).toBe(1)
   })
 
   it('网络错误重试 3 次后抛出明确文案', async () => {
@@ -300,7 +453,7 @@ describe('githubClient 重试策略', () => {
     expect(String((result.error as Error).message)).toContain('fetch failed')
   })
 
-  it('4xx（除 403）不重试', async () => {
+  it('4xx（除限流 403/429）不重试', async () => {
     vi.useFakeTimers()
     const calls = stubFetch(() => json({ message: 'nope' }, 422, 'Unprocessable Entity'))
 
