@@ -7593,7 +7593,7 @@ ________________________________________
 
 - [ ] **A.** 返回所有Orders记录，无论是否匹配Customers记录
 - [ ] **B.** 返回所有Customers记录，无论是否匹配Orders记录
-- [ ] **C.** 仅返回Orders和Customers中匹配的记录
+- [x] **C.** 仅返回Orders和Customers中匹配的记录
 - [ ] **D.** 返回Orders的所有记录，Customers无匹配时显示NULL
 
 **我的回答**：
@@ -7623,7 +7623,7 @@ INNER JOIN在SQL中定义为一个操作，只返回两个表中满足连接条�
 
 - [ ] **A.** 强制使用索引 idx_category
 - [ ] **B.** 强制使用索引 idx_price
-- [ ] **C.** 建立新组合索引（category, price）
+- [x] **C.** 建立新组合索引（category, price）
 - [ ] **D.** 建立新组合索引（price, category）
 
 **我的回答**：
@@ -7652,7 +7652,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** WHERE Price > AVG(Price)
-- [ ] **B.** WHERE Price > (SELECT AVG(Price) FROM Products)
+- [x] **B.** WHERE Price > (SELECT AVG(Price) FROM Products)
 - [ ] **C.** HAVING Price > AVG(Price)
 - [ ] **D.** GROUP BY Price HAVING Price > AVG(Price)
 
@@ -7682,7 +7682,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 自动优化查询性能
-- [ ] **B.** 将用户输入作为数据而非代码执行，避免恶意代码注入
+- [x] **B.** 将用户输入作为数据而非代码执行，避免恶意代码注入
 - [ ] **C.** 强制验证输入格式的正则表达式
 - [ ] **D.** 减少网络延迟，提升查询速度
 
@@ -7739,7 +7739,7 @@ SELECT MAX(price) FROM Orders WHERE date = '2021-11-03';
 
 - [ ] **A.** 200
 - [ ] **B.** 250
-- [ ] **C.** 300
+- [x] **C.** 300
 - [ ] **D.** 无结果返回
 
 **我的回答**：
@@ -7767,10 +7767,10 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT A.*,B.* FROM A a RIGHT JOIN B b ON a.id=b.id
-- [ ] **B.** SELECT A.*,B.* FROM A a JOIN B b ON a.id=b.id
-- [ ] **C.** SELECT A.*,B.* FROM A a LEFT JOIN B b ON a.id=b.id
-- [ ] **D.** SELECT A.*,B.* FROM A a JOIN B b IN a.id=b.id
+- [ ] **A.** SELECT A.\*,B.\* FROM A a RIGHT JOIN B b ON a.id=b.id
+- [x] **B.** SELECT A.\*,B.\* FROM A a JOIN B b ON a.id=b.id
+- [ ] **C.** SELECT A.\*,B.\* FROM A a LEFT JOIN B b ON a.id=b.id
+- [ ] **D.** SELECT A.\*,B.\* FROM A a JOIN B b IN a.id=b.id
 
 **我的回答**：
 
@@ -7829,7 +7829,7 @@ ________________________________________
 
 - [ ] **A.** 确保视图查询使用索引
 - [ ] **B.** 禁止通过视图更新基表数据
-- [ ] **C.** 强制通过视图更新的数据必须满足视图WHERE条件
+- [x] **C.** 强制通过视图更新的数据必须满足视图WHERE条件
 - [ ] **D.** 自动创建视图的检查约束
 
 **我的回答**：
@@ -7858,7 +7858,7 @@ WITH CHECK OPTION 在 SQL 视图中用于强制通过视图插入或更新的数
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 删除表中的数据
-- [ ] **B.** 合并两个或多个表中的行，基于相关的列之间的连接
+- [x] **B.** 合并两个或多个表中的行，基于相关的列之间的连接
 - [ ] **C.** 创建一个新的数据库
 - [ ] **D.** 修改表结构
 
@@ -7888,7 +7888,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** show database
-- [ ] **B.** show databases;
+- [x] **B.** show databases;
 - [ ] **C.** select database();
 - [ ] **D.** use database;
 
@@ -7931,7 +7931,7 @@ D错误:use database是错误语法,use语句用于切换数据库,正确用法�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 返回所有行数
-- [ ] **B.** 返回 price 非 NULL 的行数
+- [x] **B.** 返回 price 非 NULL 的行数
 - [ ] **C.** 返回 NULL 值行数
 - [ ] **D.** 语法错误
 
@@ -7961,7 +7961,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** EXISTS语法更简洁
-- [ ] **B.** EXISTS在执行时可能提前终止扫描
+- [x] **B.** EXISTS在执行时可能提前终止扫描
 - [ ] **C.** IN性能始终优于EXISTS
 - [ ] **D.** EXISTS不支持索引优化
 
@@ -7991,7 +7991,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 使用临时磁盘空间存储中间结果
-- [ ] **B.** 对结果集进行排序但无法使用索引
+- [x] **B.** 对结果集进行排序但无法使用索引
 - [ ] **C.** 执行全表扫描查找数据
 - [ ] **D.** 重建表索引以优化存储
 
@@ -8022,7 +8022,7 @@ ________________________________________
 
 - [ ] **A.** UPDATE SET user_level WITH user_level+1
 - [ ] **B.** REPLACE user_level WITH user_level+1
-- [ ] **C.** UPDATE user_info SET user_level=user_level+1
+- [x] **C.** UPDATE user_info SET user_level=user_level+1
 - [ ] **D.** UPDATE user_info  user_level+1
 
 **我的回答**：
@@ -8076,10 +8076,10 @@ UPDATE 表名 SET 字段名=新值 [WHERE 条件]
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** select name,count(*) as count from course  having count > 2 order by count desc;
-- [ ] **B.** select name,count(*) as count from course group by name and count > 2 order by count desc;
-- [ ] **C.** select name,count(*) as count from course group by name where count >= 2 order by count desc;
-- [ ] **D.** select name,count(*) as count from course group by name having count > 2 order by count desc;
+- [ ] **A.** select name,count(\*) as count from course  having count > 2 order by count desc;
+- [ ] **B.** select name,count(\*) as count from course group by name and count > 2 order by count desc;
+- [ ] **C.** select name,count(\*) as count from course group by name where count >= 2 order by count desc;
+- [x] **D.** select name,count(\*) as count from course group by name having count > 2 order by count desc;
 
 **我的回答**：
 
@@ -8105,7 +8105,7 @@ SELECT customer_id, SUM(amount) FROM orders GROUP BY customer_id HAVING SUM(amou
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 在WHERE过滤后，GROUP BY之前
-- [ ] **B.** 在GROUP BY分组后，SELECT投影前
+- [x] **B.** 在GROUP BY分组后，SELECT投影前
 - [ ] **C.** 在ORDER BY排序之后
 - [ ] **D.** 在整个查询结果的最后阶段
 
@@ -8135,7 +8135,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 整个记录会被排除在结果外。
-- [ ] **B.** 表B的列会显示NULL值。
+- [x] **B.** 表B的列会显示NULL值。
 - [ ] **C.** 会引发SQL执行错误。
 - [ ] **D.** 表A的列会显示NULL值。
 
@@ -8164,7 +8164,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 会导致全表写锁阻塞查询
+- [x] **A.** 会导致全表写锁阻塞查询
 - [ ] **B.** 唯一约束不适用大表
 - [ ] **C.** 必须重建所有索引
 - [ ] **D.** 仅影响新增记录
@@ -8201,7 +8201,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 视图存储实际数据
-- [ ] **B.** 视图是虚拟表，基于SELECT查询
+- [x] **B.** 视图是虚拟表，基于SELECT查询
 - [ ] **C.** 基表不能使用索引
 - [ ] **D.** 视图不能被查询
 
@@ -8231,7 +8231,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** column_name = NULL
-- [ ] **B.** column_name IS NULL
+- [x] **B.** column_name IS NULL
 - [ ] **C.** column_name != NULL
 - [ ] **D.** column_name LIKE 'NULL'
 
@@ -8262,7 +8262,7 @@ ________________________________________
 
 - [ ] **A.** AGE IS NULL
 - [ ] **B.** AGE IS NOT NULL
-- [ ] **C.** AGE = NULL
+- [x] **C.** AGE = NULL
 - [ ] **D.** NOT(AGE IS NULL)
 
 **我的回答**：
@@ -8299,7 +8299,7 @@ SELECT * FROM table WHERE AGE IS NULL; -- 匹配 AGE 为 NULL 的行   结论：
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 数据库自动使用默认值并成功插入。
-- [ ] **B.** 操作失败，抛出错误。
+- [x] **B.** 操作失败，抛出错误。
 - [ ] **C.** 该列设置为0，插入成功。
 - [ ] **D.** 数据库忽略约束，允许NULL值。
 
@@ -8330,7 +8330,7 @@ ________________________________________
 
 - [ ] **A.** 提高SELECT查询速度时
 - [ ] **B.** 减少磁盘I/O操作时
-- [ ] **C.** 频繁执行INSERT或UPDATE操作时
+- [x] **C.** 频繁执行INSERT或UPDATE操作时
 - [ ] **D.** 优化JOIN连接性能时
 
 **我的回答**：
@@ -8359,7 +8359,7 @@ SQL视图的主要作用是什么？
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 物理存储数据
-- [ ] **B.** 提供数据查询的虚拟抽象层
+- [x] **B.** 提供数据查询的虚拟抽象层
 - [ ] **C.** 自动优化查询性能
 - [ ] **D.** 替代基表进行更新
 
@@ -8389,7 +8389,7 @@ SQL视图的主要作用是提供数据查询的虚拟抽象层，允许用户�
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 确保数据唯一性
-- [ ] **B.** 提高查询性能
+- [x] **B.** 提高查询性能
 - [ ] **C.** 维护事务完整性
 - [ ] **D.** 减少存储空间
 
@@ -8414,12 +8414,12 @@ ________________________________________
 ### 第 199 题  [单选]
 > 标签：`SQL` ｜ 类型：`单选`
 
-在SQL聚合函数中，COUNT(*)和COUNT(column_name)的关键区别是什么？
+在SQL聚合函数中，COUNT(\*)和COUNT(column_name)的关键区别是什么？
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** COUNT(*)统计所有行数包括NULL，COUNT(column_name)忽略NULL值
-- [ ] **B.** COUNT(*)只统计非空值
+- [x] **A.** COUNT(\*)统计所有行数包括NULL，COUNT(column_name)忽略NULL值
+- [ ] **B.** COUNT(\*)只统计非空值
 - [ ] **C.** COUNT(column_name)统计所有行数
 - [ ] **D.** 两者没有区别，可以互换使用
 
@@ -8449,7 +8449,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 增加表的存储空间
-- [ ] **B.** 在WHERE条件列上添加索引
+- [x] **B.** 在WHERE条件列上添加索引
 - [ ] **C.** 增加JOIN操作的连接数量
 - [ ] **D.** 使用更多子查询替代
 
@@ -8478,7 +8478,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** RANK()会跳过重复排名后的序号，DENSE_RANK()不会
+- [x] **A.** RANK()会跳过重复排名后的序号，DENSE_RANK()不会
 - [ ] **B.** DENSE_RANK()需要指定PARTITION BY而RANK()不需要
 - [ ] **C.** RANK()仅在MySQL有效，DENSE_RANK()是标准SQL
 - [ ] **D.** DENSE_RANK()忽略NULL值而RANK()不忽略
@@ -8509,7 +8509,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 过滤行级别的原始数据。
-- [ ] **B.** 过滤分组聚合后的结果集。
+- [x] **B.** 过滤分组聚合后的结果集。
 - [ ] **C.** 限制查询返回的列。
 - [ ] **D.** 连接多个表的数据。
 
@@ -8540,7 +8540,7 @@ ________________________________________
 
 - [ ] **A.** 子查询在所有情况下都更高效
 - [ ] **B.** JOIN在所有情况下都更高效
-- [ ] **C.** 取决于数据库优化器和数据分布
+- [x] **C.** 取决于数据库优化器和数据分布
 - [ ] **D.** 两者效率完全相同
 
 **我的回答**：
@@ -8568,7 +8568,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** SELECT product_id, SUM(quantity) AS total FROM orders GROUP BY product_id
+- [x] **A.** SELECT product_id, SUM(quantity) AS total FROM orders GROUP BY product_id
 - [ ] **B.** SELECT product_id, SUM(quantity) AS total FROM orders WHERE product_id
 - [ ] **C.** SELECT product_id, AVG(quantity) AS total FROM orders GROUP BY product_id
 - [ ] **D.** SELECT product_id, COUNT(quantity) AS total FROM orders HAVING product_id
@@ -8599,7 +8599,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 忽略左表的行
-- [ ] **B.** 显示左表数据，右表字段值为 NULL
+- [x] **B.** 显示左表数据，右表字段值为 NULL
 - [ ] **C.** 抛出错误
 - [ ] **D.** 仅显示右表匹配的行
 
@@ -8628,7 +8628,7 @@ SQL 中的 JOIN 子句主要用于实现什么功能？
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** 将多个表的数据整合在一起。
+- [x] **A.** 将多个表的数据整合在一起。
 - [ ] **B.** 修改表中的数据。
 - [ ] **C.** 创建新的数据库。
 - [ ] **D.** 删除不需要的列。
@@ -8660,7 +8660,7 @@ SQL JOIN 子句用于根据相关列合并两个或多个表的行，实现数�
 
 - [ ] **A.** grant select on cid,cname to SQLTest
 - [ ] **B.** grant select on cid,cname with SQLTest
-- [ ] **C.** grant select on CUSTOMERS(cid,cname) to SQLTest
+- [x] **C.** grant select on CUSTOMERS(cid,cname) to SQLTest
 - [ ] **D.** grant select on CUSTOMERS(cid,cname) with SQLTest
 
 **我的回答**：
@@ -8686,7 +8686,7 @@ ________________________________________
 
 **选项**（勾选你的答案）：
 
-- [ ] **A.** ORDER BY 排序，默认降序
+- [x] **A.** ORDER BY 排序，默认降序
 - [ ] **B.** ORDER BY 排序可对多列或单列进行排序
 - [ ] **C.** 多列排序需是前一列存在相同值是才会根据后一列进行排序
 - [ ] **D.** SELECT prod_price FROM Products ORDER BY prod_price DESC;表示查询结果根据prod_price倒序排
@@ -8717,7 +8717,7 @@ ________________________________________
 - [ ] **A.** 可通过索引快速查找数据，减少查询执行时间
 - [ ] **B.** 数据库索引采用B+树是因为B+树在提高了磁盘IO性能的同时解决了元素遍历效率低下的问题
 - [ ] **C.** 如果WHERE子句中使用了索引，那么ORDER BY子句中不会使用索引
-- [ ] **D.** 索引提高了查询速度，也会提高更新表的速度
+- [x] **D.** 索引提高了查询速度，也会提高更新表的速度
 
 **我的回答**：
 
@@ -8743,7 +8743,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 22d
-- [ ] **B.** sd1
+- [x] **B.** sd1
 - [ ] **C.** #id
 - [ ] **D.** sut@
 
@@ -8779,7 +8779,7 @@ ________________________________________
 **选项**（勾选你的答案）：
 
 - [ ] **A.** 视图可以解决检索数据时一个表中得不到一个实体所有信息的问题
-- [ ] **B.** 视图是一种数据库对象，是从数据库的表或其他视图中导出的基表
+- [x] **B.** 视图是一种数据库对象，是从数据库的表或其他视图中导出的基表
 - [ ] **C.** 若基表的数据发生变化，则变化也会自动反映到视图中
 - [ ] **D.** 数据库存储的是视图的定义，不存放视图对应的数据
 
@@ -8809,7 +8809,7 @@ ________________________________________
 - [ ] **A.** 在SELECT语句中使用WHERE语句
 - [ ] **B.** 使用INNER JOIN
 - [ ] **C.** 所选取的任意表存在索引
-- [ ] **D.** 将实数值当作选取的列
+- [x] **D.** 将实数值当作选取的列
 
 **我的回答**：
 
