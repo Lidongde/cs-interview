@@ -25,7 +25,7 @@
 - 冲突（PUT 409 / 422 "does not match"）：先备份远端版本 → 带新 sha 用本地内容覆盖重试 → 横幅提示
 - 草稿 debounce 800ms；key 格式 `harmonymd:draft/{repo}/{branch}/{path}`；备份 key `harmonymd:backup/{repo}/{branch}/{path}/{isoTimestamp}`
 - token 存 localStorage **仅限原型期**（UI 常驻"原型模式"警示条；Phase 3 迁 Asset Store Kit）
-- Node ≥ 20；包管理用 npm；测试用 Vitest（node 环境）；不引入 React/Vue 等框架
+- Node ≥ 22.12（vitest 5 engines 要求；本机 v24.15.0 已核实满足）；包管理用 npm；测试用 Vitest（node 环境）；不引入 React/Vue 等框架
 - 一切内容比较/diff 前先过 `normalizeEol`（Windows CRLF 是伪漂移的头号来源）
 
 ## Review Focus
