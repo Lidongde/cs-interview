@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { findDetailsBlocks, stripOpenAttributes } from '../src/markdown/details'
-const rag = readFileSync('tests/fixtures/rag-head.md', 'utf8').replace(/\r\n/g, '\n') // eol.ts 属 Task 2，此处内联
+import { normalizeEol } from '../src/util/eol'
+const rag = normalizeEol(readFileSync('tests/fixtures/rag-head.md', 'utf8')) // 统一走 src/util/eol.ts（Task 2）
 
 describe('findDetailsBlocks', () => {
   it('RAG 第 1 题切片恰好 1 个 details 块', () => {

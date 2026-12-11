@@ -25,6 +25,27 @@ describe('countLineChanges', () => {
   it('空串对空串 = 0/0', () => {
     expect(countLineChanges('', '')).toEqual({ added: 0, removed: 0 })
   })
+  it('末尾换行是终止符不是行：仅差一个末尾换行 = 0/0', () => {
+    expect(countLineChanges('a', 'a\n')).toEqual({ added: 0, removed: 0 })
+  })
+  it('真空行被加 = +1', () => {
+    expect(countLineChanges('a\n', 'a\n\n')).toEqual({ added: 1, removed: 0 })
+  })
+  it('真空行被删 = -1', () => {
+    expect(countLineChanges('a\n\n', 'a\n')).toEqual({ added: 0, removed: 1 })
+  })
+  it('空文件对单行文件 = +1/-0', () => {
+    expect(countLineChanges('', 'a\n')).toEqual({ added: 1, removed: 0 })
+  })
+  it('单空行文件 = 1 行（空行是行，终止符不是行）', () => {
+    expect(countLineChanges('', '\n')).toEqual({ added: 1, removed: 0 })
+  })
+  it('多重集合语义：重复行按计数算（退化为集合差会被此例打破）', () => {
+    expect(countLineChanges('x\nx\ny\n', 'x\ny\ny\n')).toEqual({ added: 1, removed: 1 })
+  })
+  it('内部 EOL 归一：CRLF 与 LF 内容等价 = 0/0', () => {
+    expect(countLineChanges('a\r\nb\r\n', 'a\nb\n')).toEqual({ added: 0, removed: 0 })
+  })
 })
 
 describe('debounce', () => {
