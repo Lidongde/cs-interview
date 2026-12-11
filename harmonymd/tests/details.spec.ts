@@ -32,4 +32,9 @@ describe('stripOpenAttributes', () => {
     const src = '<details>\n\\(\\frac{7}{8} = 87.5\\%\\)\n</details>'
     expect(stripOpenAttributes(src)).toBe(src)
   })
+  it('回归：含 open 子串的非 open 属性整行恒等，独立 open 仅去除', () => {
+    expect(stripOpenAttributes('<details data-open>\nX\n</details>')).toBe('<details data-open>\nX\n</details>')
+    expect(stripOpenAttributes('<details data-type=open>\nX\n</details>')).toBe('<details data-type=open>\nX\n</details>')
+    expect(stripOpenAttributes('<details open>\nX\n</details>')).toBe('<details>\nX\n</details>')
+  })
 })

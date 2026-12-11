@@ -20,6 +20,8 @@ export interface DetailsBlock {
 const OPEN_RE = /^<details([^>]*)>$/
 const CLOSE_RE = /^<\/details>\s*$/
 const SUMMARY_RE = /^<summary[^>]*>(.*)<\/summary>\s*$/
+// open 必须以独立属性 token 出现（与 openAttr 判定、strip 前置门共用同一约定）
+const HAS_OPEN_ATTR_RE = /(^|\s)open(\s|$)/
 
 function extractSummary(lines: string[]): string {
   for (const line of lines) {
@@ -46,7 +48,7 @@ export function findDetailsBlocks(src: string): DetailsBlock[] {
     blocks.push({
       start: i,
       end: j,
-      openAttr: /(^|\s)open(\s|$)/.test(open[1]),
+      openAttr: HAS_OPEN_ATTR_RE.test(open[1]),
       summary: extractSummary(bodyLines),
       body: bodyLines.join('\n'),
     })
@@ -60,8 +62,12 @@ export function stripOpenAttributes(src: string): string {
   return lines
     .map((line) => {
       const m = line.match(OPEN_RE)
-      // 仅重写 details 行：去掉其上的 open 属性；其余行原样返回
-      return m ? `<details${m[1].replace(/\s*open(?=[\s>]|$)/, '')}>` : line
+      if (!m) return line
+      // 与 openAttr 判定同一边界：仅当 open 以独立属性出现时才重写这行，
+      // 避免误删 data-open、data-type=open 等含 open 子串的属性
+      if (!HAS_OPEN_ATTR_RE.test(m[1])) return line
+      const rest = m[1].trim().split(/\s+/).filter((t) => t !== 'open').join(' ')
+      return `<details${rest ? ` ${rest}` : ''}>`
     })
     .join('\n')
 }
