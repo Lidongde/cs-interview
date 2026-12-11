@@ -1,0 +1,144 @@
+/**
+ * Vditor 适配器 —— vditor v4.0.1，ir（即时渲染）模式。
+ *
+ * API 依据（node_modules 实际类型定义 dist/index.d.ts，非记忆）：
+ * - new Vditor(id: string | HTMLElement, options?: IOptions)
+ *   options.mode: 'ir'；options.value 初始内容；options.after() 异步渲染完成回调
+ *   （构造函数内部异步加载 Lute，无 Promise 返回值，只能以 after 作为就绪信号）；
+ *   options.input(value) 用户输入回调。
+ * - getValue(): string；insertValue(value: string, render?: boolean)；
+ *   disabled()/enable()；destroy(): void；根元素为 vditor.vditor.element（IVditor）。
+ *
+ * read 态锁定（已核对 dist/index.js 实际实现）：
+ * - vditor.disabled() 仅置 ir 元素 contenteditable=false 并禁工具栏——
+ *   ir 的 checkbox 点击 handler（`event.target.tagName === "INPUT"` 分支）
+ *   不校验 disabled 态，勾选仍可切换 → readonly 不覆盖任务列表（brief 预期内）。
+ * - 因此追加两层补锁：给 vditor 根元素加 harmonymd-vditor-readonly 类 +
+ *   注入一次性 CSS（pointer-events: none），并把 .vditor-task input
+ *   的 disabled 属性置 true（双保险；edit 态恢复）。
+ *
+ * onChange：options.input 覆盖打字与勾选切换——ir 的 processAfterRender
+ * （checkbox 点击路径也走它）默认 enableInput: true 调用 options.input。
+ * 注意其内部经 undoDelay（默认 800ms）setTimeout 去抖，onChange 为异步触发。
+ */
+
+import Vditor from 'vditor'
+import 'vditor/dist/index.css'
+import { stripOpenAttributes } from '../markdown/details'
+import type { EditorAdapter, EditorMode } from './adapter'
+
+const READONLY_CLASS = 'harmonymd-vditor-readonly'
+let readLockStyleInjected = false
+
+/** 模块级只注入一次的 read 态补锁样式（跨多个适配器实例共享）。 */
+function ensureReadLockStyle(): void {
+  if (readLockStyleInjected) return
+  readLockStyleInjected = true
+  const style = document.createElement('style')
+  style.textContent = `.${READONLY_CLASS} .vditor-task input[type="checkbox"] { pointer-events: none; }`
+  document.head.appendChild(style)
+}
+
+export function createVditorAdapter(): EditorAdapter {
+  let vditor: Vditor | null = null
+  let mounted = false
+  let destroyed = false
+  let mode: EditorMode = 'edit'
+  const callbacks: (() => void)[] = []
+
+  const assertUsable = (): void => {
+    if (destroyed) throw new Error('EditorAdapter 已销毁')
+    if (!mounted) throw new Error('EditorAdapter 未挂载')
+  }
+
+  const emitChange = (): void => {
+    for (const cb of callbacks) cb()
+  }
+
+  function applyReadLock(instance: Vditor): void {
+    const root = instance.vditor.element
+    root.classList.add(READONLY_CLASS)
+    for (const input of root.querySelectorAll<HTMLInputElement>(
+      '.vditor-task input[type="checkbox"]',
+    )) {
+      input.disabled = true
+    }
+  }
+
+  function releaseReadLock(instance: Vditor): void {
+    const root = instance.vditor.element
+    root.classList.remove(READONLY_CLASS)
+    for (const input of root.querySelectorAll<HTMLInputElement>(
+      '.vditor-task input[type="checkbox"]',
+    )) {
+      input.disabled = false
+    }
+  }
+
+  return {
+    mount(container: HTMLElement, markdown: string): Promise<void> {
+      if (destroyed) throw new Error('EditorAdapter 已销毁')
+      if (mounted) throw new Error('EditorAdapter 已挂载')
+      ensureReadLockStyle()
+      return new Promise<void>((resolve, reject) => {
+        try {
+          vditor = new Vditor(container, {
+            mode: 'ir',
+            value: markdown,
+            // 原型不需要 localStorage 草稿缓存（state/drafts 属 Task 3 职责）。
+            cache: { enable: false },
+            after: () => {
+              mounted = true
+              // 构造时未指定 initial mode 概念，默认 edit；若控制器 mount 前
+              // 期望 read，可在 mount 后立即 setMode('read')。
+              mode = 'edit'
+              resolve()
+            },
+            input: () => emitChange(),
+          })
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)))
+        }
+      })
+    },
+
+    getMarkdown(): string {
+      assertUsable()
+      return stripOpenAttributes(vditor!.getValue())
+    },
+
+    setMode(next: EditorMode): void {
+      assertUsable()
+      if (next === mode) return
+      const instance = vditor!
+      if (next === 'read') {
+        instance.disabled()
+        applyReadLock(instance)
+      } else {
+        releaseReadLock(instance)
+        instance.enable()
+      }
+      mode = next
+    },
+
+    onChange(cb: () => void): void {
+      if (destroyed) throw new Error('EditorAdapter 已销毁')
+      callbacks.push(cb)
+    },
+
+    insertAtCursor(md: string): void {
+      assertUsable()
+      vditor!.insertValue(md, true)
+    },
+
+    destroy(): void {
+      if (destroyed) return
+      destroyed = true
+      mounted = false
+      callbacks.length = 0
+      const instance = vditor
+      vditor = null
+      instance?.destroy()
+    },
+  }
+}
