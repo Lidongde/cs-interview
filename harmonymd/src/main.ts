@@ -1,1 +1,412 @@
-console.log('harmonymd')
+/**
+ * HarmonyMD 应用壳（Task 7）。
+ *
+ * 结构：#sidebar（仓库 .md 树）+ #main（工具栏 / 设置面板 / 编辑区）。
+ *
+ * 与上游模块的接口对齐（全部按源码实际导出使用，未杜撰）：
+ * - api/github.ts: githubClient(token) → { listTree(repo, branch), getFileRaw(repo, path, ref) }
+ * - api/types.ts:  TreeEntry { path, type, size?, sha } / FileDoc { path, sha, content }
+ * - state/settings.ts: loadSettings() / saveSettings(s) / Settings
+ * - editor/adapter.ts: EditorAdapter { mount(container, markdown), getMarkdown, setMode,
+ *   onChange, insertAtCursor, destroy } / EditorMode = 'read' | 'edit'
+ * - editor/pick.ts: chosenAdapter（Task 6 复测定案为 'vditor'）
+ *
+ * 红线（Task 7 验收项）：
+ * - 切换文件前必须 destroy() 旧适配器实例，再 mount 新实例；
+ * - 只有 edit 态下的用户输入才允许把 dirty 置 true（read 态绝不置 dirty）；
+ * - 所有失败都要落成用户可见文案（toast / 树区提示），不允许静默失败。
+ *
+ * 范围：不含 TOC 跳转（T8）、草稿自动保存（T9）、一键回推（T10）、冲突横幅（T11）。
+ */
+
+import { githubClient } from './api/github'
+import type { FileDoc } from './api/types'
+import type { EditorAdapter, EditorMode } from './editor/adapter'
+import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
+import { chosenAdapter } from './editor/pick'
+import { loadSettings, saveSettings } from './state/settings'
+import type { Settings } from './state/settings'
+import { showToast } from './ui/toast'
+import { createSettingsPanel } from './ui/settings'
+import type { SettingsPanel } from './ui/settings'
+import { pickMarkdownEntries, renderTree } from './ui/tree'
+
+/** 应用状态（Task 7 钉死字段，不得改名/改形） */
+export interface AppState {
+  repo: string
+  branch: string
+  path: string
+  sha: string
+  loadedContent: string
+  dirty: boolean
+  mode: EditorMode
+}
+
+/** 应用单例（Task 9–12 依赖此引用） */
+export interface AppSingleton {
+  state: AppState
+  adapter: EditorAdapter | null
+  settings: Settings
+}
+
+/** 上游 src/state/settings.ts:19-24 的默认值，仅用于空输入兜底 */
+const FALLBACK_BRANCH = 'main'
+const FALLBACK_COMMIT_TEMPLATE = 'docs: update {path} via HarmonyMD'
+
+function createInitialState(settings: Settings): AppState {
+  return {
+    repo: settings.repo,
+    branch: settings.branch,
+    path: '',
+    sha: '',
+    loadedContent: '',
+    dirty: false,
+    mode: 'read',
+  }
+}
+
+const initialSettings = readSettingsSafely()
+
+/** 全局应用单例：状态 + 当前适配器实例 + 已生效设置 */
+export const app: AppSingleton = {
+  state: createInitialState(initialSettings),
+  adapter: null,
+  settings: initialSettings,
+}
+
+function readSettingsSafely(): Settings {
+  try {
+    return loadSettings()
+  } catch (err) {
+    console.warn('HarmonyMD: 读取本地设置失败，使用空设置', err)
+    return {
+      token: '',
+      repo: '',
+      branch: FALLBACK_BRANCH,
+      commitTemplate: FALLBACK_COMMIT_TEMPLATE,
+    }
+  }
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+const APP_CSS = `
+.harmonymd-root { display: flex; flex-direction: column; height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2937; }
+.harmonymd-banner { padding: 6px 14px; background: #fff7e6; border-bottom: 1px solid #f5e0b3; color: #8a5a00; font-size: 12.5px; }
+.harmonymd-layout { display: flex; flex: 1; min-height: 0; }
+.harmonymd-sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid #e5e7eb; min-height: 0; }
+.harmonymd-sidebar-head { padding: 10px 12px; border-bottom: 1px solid #f0f1f3; }
+.harmonymd-sidebar-title { font-size: 13px; font-weight: 600; margin: 0; }
+.harmonymd-tree-meta { font-size: 12px; color: #6b7280; margin: 4px 0 0; word-break: break-all; }
+.harmonymd-tree { flex: 1; overflow: auto; padding: 6px 4px; }
+.harmonymd-tree-message { padding: 8px 12px; font-size: 12.5px; color: #6b7280; line-height: 1.7; }
+.harmonymd-tree-list { list-style: none; margin: 0; padding: 0; }
+.harmonymd-tree-item { margin: 0; }
+.harmonymd-tree-btn { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; color: #1f2937; cursor: pointer; word-break: break-all; }
+.harmonymd-tree-btn:hover { background: #f3f4f6; }
+.harmonymd-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.harmonymd-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; flex-wrap: wrap; }
+.harmonymd-btn { padding: 5px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: #1f2937; font-size: 13px; cursor: pointer; }
+.harmonymd-btn:hover:not(:disabled) { background: #f3f4f6; }
+.harmonymd-btn:disabled { opacity: .5; cursor: not-allowed; }
+.harmonymd-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.harmonymd-btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+.harmonymd-file-status { margin-left: auto; font-size: 12.5px; color: #6b7280; }
+.harmonymd-file-status.harmonymd-dirty { color: #b45309; font-weight: 600; }
+.harmonymd-guide { margin: auto; padding: 24px; max-width: 560px; font-size: 14px; line-height: 1.9; color: #4b5563; }
+.harmonymd-guide h2 { font-size: 17px; color: #111827; margin: 0 0 12px; }
+.harmonymd-guide ul { margin: 8px 0 0; padding-left: 20px; }
+.harmonymd-guide li { margin-bottom: 6px; }
+.harmonymd-guide .harmonymd-guide-note { margin-top: 16px; padding-top: 12px; border-top: 1px solid #eceef1; font-size: 13px; color: #6b7280; }
+.harmonymd-editor { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px 24px; }
+.harmonymd-settings-panel { margin: 12px; padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 8px; }
+.harmonymd-settings-title { margin: 0 0 12px; font-size: 15px; }
+.harmonymd-settings-field { margin-bottom: 12px; }
+.harmonymd-settings-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.harmonymd-settings-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+.harmonymd-settings-hint { margin: 4px 0 0; font-size: 12px; color: #6b7280; }
+.harmonymd-settings-actions { display: flex; gap: 8px; }
+.harmonymd-toast-container { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; max-width: 420px; }
+.harmonymd-toast-container:empty { display: none; }
+.harmonymd-toast { padding: 9px 14px; border-radius: 8px; background: #111827; color: #fff; font-size: 13px; line-height: 1.6; box-shadow: 0 6px 18px rgba(15, 23, 42, .18); }
+.harmonymd-toast-success { background: #15803d; }
+.harmonymd-toast-error { background: #b91c1c; }
+`
+
+interface Elements {
+  root: HTMLElement
+  tree: HTMLElement
+  treeMessage: HTMLElement
+  treeMeta: HTMLElement
+  editor: HTMLElement
+  guide: HTMLElement
+  fileStatus: HTMLElement
+  settingsSlot: HTMLElement
+  settingsButton: HTMLButtonElement
+  modeButton: HTMLButtonElement
+  pushButton: HTMLButtonElement
+}
+
+let elements: Elements | null = null
+let settingsPanel: SettingsPanel | null = null
+
+function requireElement<T extends HTMLElement>(id: string): T {
+  const found = document.getElementById(id)
+  if (!found) throw new Error(`HarmonyMD: 界面骨架缺少元素 #${id}`)
+  return found as T
+}
+
+function buildDom(): void {
+  // 静态骨架在 index.html 里（首屏无闪烁、dev server 直接返回可核对结构）；
+  // 这里只做两件事：注入样式、确认骨架元素齐备并取引用。
+  if (!document.getElementById('harmonymd-style')) {
+    const style = document.createElement('style')
+    style.id = 'harmonymd-style'
+    style.textContent = APP_CSS
+    document.head.appendChild(style)
+  }
+
+  elements = {
+    root: requireElement<HTMLElement>('harmonymd-root'),
+    tree: requireElement<HTMLElement>('harmonymd-tree'),
+    treeMessage: requireElement<HTMLElement>('harmonymd-tree-message'),
+    treeMeta: requireElement<HTMLElement>('harmonymd-tree-meta'),
+    editor: requireElement<HTMLElement>('harmonymd-editor'),
+    guide: requireElement<HTMLElement>('harmonymd-guide'),
+    fileStatus: requireElement<HTMLElement>('harmonymd-file-status'),
+    settingsSlot: requireElement<HTMLElement>('harmonymd-settings-slot'),
+    settingsButton: requireElement<HTMLButtonElement>('harmonymd-btn-settings'),
+    modeButton: requireElement<HTMLButtonElement>('harmonymd-btn-mode'),
+    pushButton: requireElement<HTMLButtonElement>('harmonymd-btn-push'),
+  }
+}
+
+function setTreeMessage(message: string): void {
+  if (!elements) return
+  elements.treeMessage.textContent = message
+}
+
+function setTreeMeta(text: string): void {
+  if (!elements) return
+  elements.treeMeta.textContent = text
+}
+
+function showGuide(): void {
+  if (!elements) return
+  elements.guide.style.display = 'block'
+  elements.editor.style.display = 'none'
+}
+
+function hideGuide(): void {
+  if (!elements) return
+  elements.guide.style.display = 'none'
+  elements.editor.style.display = 'block'
+}
+
+function updateFileStatus(): void {
+  if (!elements) return
+  const { path, dirty } = app.state
+  if (!path) {
+    elements.fileStatus.textContent = '未打开文件'
+    elements.fileStatus.classList.remove('harmonymd-dirty')
+    return
+  }
+  elements.fileStatus.textContent = dirty ? `${path} ● 未保存` : path
+  elements.fileStatus.classList.toggle('harmonymd-dirty', dirty)
+}
+
+function updateChrome(): void {
+  if (!elements) return
+  const { mode } = app.state
+  elements.modeButton.disabled = !app.adapter
+  elements.modeButton.textContent = mode === 'read' ? '切换到编辑' : '切换到阅读'
+  elements.modeButton.title = `当前模式：${mode === 'read' ? '阅读（只读）' : '编辑'}`
+  // Task 7 只做禁用态占位：真实推送由 Task 10 实现（届时仅在 dirty 时可用）
+  elements.pushButton.disabled = true
+  elements.pushButton.title = '原型占位：推送功能由后续任务提供（届时仅在存在未保存修改时可用）'
+  updateFileStatus()
+}
+
+function destroyAdapter(): void {
+  if (app.adapter) {
+    app.adapter.destroy()
+    app.adapter = null
+  }
+}
+
+function setMode(next: EditorMode): void {
+  if (!app.adapter) return
+  try {
+    app.adapter.setMode(next)
+    app.state.mode = next
+  } catch (err) {
+    showToast(`切换模式失败：${errText(err)}`, 'error')
+    return
+  }
+  updateChrome()
+}
+
+function handleEditorChange(): void {
+  // 红线：只有 edit 态下的用户输入才允许置 dirty；read 态绝不置 dirty
+  if (app.state.mode !== 'edit') return
+  if (app.state.dirty) return
+  app.state.dirty = true
+  updateChrome()
+}
+
+let treeSeq = 0
+let openSeq = 0
+
+async function refreshTree(): Promise<void> {
+  const { token, repo, branch } = app.settings
+  if (!token || !repo) {
+    // 让在途中的树请求失效，避免清空设置后旧响应又把树画回来
+    treeSeq += 1
+    showGuide()
+    setTreeMeta('')
+    setTreeMessage('尚未配置 token 与仓库：保存设置后此处显示仓库中的 .md 文件。')
+    elements?.tree.replaceChildren()
+    return
+  }
+  hideGuide()
+  const seq = ++treeSeq
+  setTreeMessage('正在加载仓库树…')
+  setTreeMeta(`${repo}@${branch}`)
+  try {
+    const entries = await githubClient(token).listTree(repo, branch)
+    if (seq !== treeSeq) return
+    const mdFiles = pickMarkdownEntries(entries)
+    if (!elements) return
+    if (mdFiles.length === 0) {
+      elements.tree.replaceChildren()
+      setTreeMessage(`该仓库分支 ${branch} 下没有 .md 文件。`)
+      setTreeMeta(`${repo}@${branch} · 0 个 .md`)
+      return
+    }
+    renderTree(elements.tree, mdFiles, (path) => {
+      void openFile(path)
+    })
+    setTreeMessage('')
+    setTreeMeta(`${repo}@${branch} · ${mdFiles.length} 个 .md`)
+  } catch (err) {
+    if (seq !== treeSeq) return
+    const message = errText(err)
+    elements?.tree.replaceChildren()
+    setTreeMessage(`仓库树加载失败：${message}`)
+    showToast(`仓库树加载失败：${message}`, 'error')
+  }
+}
+
+async function openFile(path: string): Promise<void> {
+  const { token, repo, branch } = app.settings
+  if (!token || !repo) {
+    showToast('尚未配置 token 与仓库，无法打开文件', 'error')
+    return
+  }
+  const seq = ++openSeq
+  if (elements) elements.fileStatus.textContent = `正在加载 ${path} …`
+  try {
+    const doc = await githubClient(token).getFileRaw(repo, path, branch)
+    if (seq !== openSeq) return
+    await mountDocument(doc, seq)
+  } catch (err) {
+    if (seq !== openSeq) return
+    showToast(`打开文件失败：${errText(err)}`, 'error')
+    updateChrome()
+  }
+}
+
+async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
+  // 切换文件前必须先销毁旧适配器实例（否则 vditor 会残留上一次的 DOM 与监听）
+  destroyAdapter()
+  if (!elements) return
+  elements.editor.replaceChildren()
+
+  const adapter =
+    chosenAdapter === 'vditor' ? createVditorAdapter() : createMilkdownAdapter()
+  try {
+    await adapter.mount(elements.editor, doc.content)
+  } catch (err) {
+    adapter.destroy()
+    elements.editor.replaceChildren()
+    if (seq !== openSeq) return
+    // 旧实例已销毁，状态不能还指着旧文件：清空，避免状态与界面不一致
+    app.state.path = ''
+    app.state.sha = ''
+    app.state.loadedContent = ''
+    app.state.dirty = false
+    showToast(`编辑器挂载失败：${errText(err)}`, 'error')
+    updateChrome()
+    return
+  }
+  if (seq !== openSeq) {
+    // 挂载期间又打开了别的文件：销毁这个过期实例，不覆盖当前状态
+    adapter.destroy()
+    elements.editor.replaceChildren()
+    return
+  }
+  // vditor 挂载后默认 edit 态，这里显式对齐当前模式（首次打开为 read）
+  adapter.setMode(app.state.mode)
+  adapter.onChange(handleEditorChange)
+  app.adapter = adapter
+  app.state.path = doc.path
+  app.state.sha = doc.sha
+  app.state.loadedContent = doc.content
+  app.state.dirty = false
+  hideGuide()
+  updateChrome()
+}
+
+function handleSaveSettings(next: Settings): void {
+  const cleaned: Settings = {
+    token: next.token.trim(),
+    repo: next.repo.trim(),
+    branch: next.branch.trim() || FALLBACK_BRANCH,
+    commitTemplate: next.commitTemplate.trim() || FALLBACK_COMMIT_TEMPLATE,
+  }
+  if (cleaned.repo && !/^[^/\s]+\/[^/\s]+$/.test(cleaned.repo)) {
+    showToast('仓库格式必须为 owner/name（例如 owner/repository）', 'error')
+    return
+  }
+  try {
+    saveSettings(cleaned)
+  } catch (err) {
+    showToast(`保存设置失败：${errText(err)}`, 'error')
+    return
+  }
+  app.settings = cleaned
+  app.state.repo = cleaned.repo
+  app.state.branch = cleaned.branch
+  settingsPanel?.setValues(cleaned)
+  settingsPanel?.close()
+  showToast('设置已保存', 'success')
+  void refreshTree()
+}
+
+function wireToolbar(): void {
+  if (!elements) return
+  elements.settingsButton.addEventListener('click', () => settingsPanel?.toggle())
+  elements.modeButton.addEventListener('click', () => {
+    setMode(app.state.mode === 'read' ? 'edit' : 'read')
+  })
+  elements.pushButton.addEventListener('click', () => {
+    showToast('推送功能尚未实现（后续任务提供）', 'info')
+  })
+}
+
+function bootstrap(): void {
+  buildDom()
+  settingsPanel = createSettingsPanel(app.settings, handleSaveSettings)
+  elements?.settingsSlot.appendChild(settingsPanel.element)
+  wireToolbar()
+  updateChrome()
+  void refreshTree()
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrap)
+} else {
+  bootstrap()
+}

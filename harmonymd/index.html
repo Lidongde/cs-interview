@@ -6,7 +6,59 @@
     <title>harmonymd</title>
   </head>
   <body>
-    <div id="app"></div>
+    <!--
+      Task 7 应用壳静态骨架。
+      静态结构放在 HTML（而非 main.ts 运行时拼装），原因：
+      1) 首屏无空白闪烁；
+      2) 布局骨架可被 dev server 直接返回（便于验收核对结构）。
+      动态内容（文件树、设置面板、编辑器实例、toast）由 src/main.ts 注入。
+    -->
+    <div id="app">
+      <div class="harmonymd-root" id="harmonymd-root">
+        <div class="harmonymd-banner">原型模式：token 存于浏览器 localStorage</div>
+        <div class="harmonymd-layout">
+          <aside class="harmonymd-sidebar" id="harmonymd-sidebar">
+            <div class="harmonymd-sidebar-head">
+              <p class="harmonymd-sidebar-title">仓库文件（仅 .md）</p>
+              <p class="harmonymd-tree-meta" id="harmonymd-tree-meta"></p>
+            </div>
+            <div class="harmonymd-tree" id="harmonymd-tree"></div>
+            <p class="harmonymd-tree-message" id="harmonymd-tree-message"></p>
+          </aside>
+          <main class="harmonymd-main" id="harmonymd-main">
+            <div class="harmonymd-toolbar" id="harmonymd-toolbar">
+              <button type="button" class="harmonymd-btn" id="harmonymd-btn-settings">设置</button>
+              <button type="button" class="harmonymd-btn" id="harmonymd-btn-mode" disabled>切换到编辑</button>
+              <button
+                type="button"
+                class="harmonymd-btn"
+                id="harmonymd-btn-push"
+                disabled
+                title="原型占位：推送功能由后续任务提供"
+              >
+                推送到 GitHub
+              </button>
+              <span class="harmonymd-file-status" id="harmonymd-file-status">未打开文件</span>
+            </div>
+            <div id="harmonymd-settings-slot"></div>
+            <section class="harmonymd-guide" id="harmonymd-guide">
+              <h2>首次使用：先配置访问凭据</h2>
+              <p>当前尚未配置 token 与仓库，因此无法拉取文件列表。请点击工具栏的「设置」按钮，填写以下三项并保存：</p>
+              <ul>
+                <li><b>访问令牌（token）</b>：GitHub fine-grained PAT，需对目标仓库具备 Contents 读写权限。</li>
+                <li><b>仓库</b>：owner/name 形式，例如 <code>owner/repository</code>。</li>
+                <li><b>分支</b>：读取所在分支，默认 <code>main</code>。</li>
+              </ul>
+              <p>保存后，左侧会出现该仓库分支下的 markdown 文件列表，点击即可在阅读态打开。</p>
+              <p class="harmonymd-guide-note">
+                原型模式下 token 仅保存在本机浏览器的 localStorage 中，不会上传到任何服务器；请勿在共享设备上保存长期有效的凭据。
+              </p>
+            </section>
+            <div class="harmonymd-editor" id="harmonymd-editor"></div>
+          </main>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
