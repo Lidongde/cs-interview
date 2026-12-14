@@ -53,6 +53,9 @@ export interface AppSingleton {
 const FALLBACK_BRANCH = 'main'
 const FALLBACK_COMMIT_TEMPLATE = 'docs: update {path} via HarmonyMD'
 
+/** 编辑器挂载超时兜底：vditor 依赖（如 Lute）从 CDN 加载，可能永不 settle（同探针页 src/probe/main.ts 的做法） */
+const MOUNT_TIMEOUT_MS = 30000
+
 function createInitialState(settings: Settings): AppState {
   return {
     repo: settings.repo,
@@ -64,6 +67,12 @@ function createInitialState(settings: Settings): AppState {
     mode: 'read',
   }
 }
+
+/**
+ * 模块顶层 readSettingsSafely() 失败时记录的错误文案。
+ * 此时 DOM/toast 容器可能尚未就绪，延迟到 bootstrap()（DOMContentLoaded 后）再补 toast（F2）。
+ */
+let settingsReadError: string | null = null
 
 const initialSettings = readSettingsSafely()
 
@@ -78,6 +87,9 @@ function readSettingsSafely(): Settings {
   try {
     return loadSettings()
   } catch (err) {
+    // 失败不允许只留在 console（红线：所有失败落用户可见文案）。
+    // 模块顶层执行时 DOM 可能未就绪，先记录，bootstrap() 里补 toast。
+    settingsReadError = errText(err)
     console.warn('HarmonyMD: 读取本地设置失败，使用空设置', err)
     return {
       token: '',
@@ -223,9 +235,12 @@ function updateChrome(): void {
   elements.modeButton.disabled = !app.adapter
   elements.modeButton.textContent = mode === 'read' ? '切换到编辑' : '切换到阅读'
   elements.modeButton.title = `当前模式：${mode === 'read' ? '阅读（只读）' : '编辑'}`
-  // Task 7 只做禁用态占位：真实推送由 Task 10 实现（届时仅在 dirty 时可用）
-  elements.pushButton.disabled = true
-  elements.pushButton.title = '原型占位：推送功能由后续任务提供（届时仅在存在未保存修改时可用）'
+  // 计划 Step 1 原文：推送按钮「仅 dirty 时可用」，Task 7 只做门控占位，
+  // 真实推送由 Task 10 接入（wireToolbar 里的占位 toast 保留）
+  elements.pushButton.disabled = !app.state.dirty
+  elements.pushButton.title = app.state.dirty
+    ? '存在未保存修改（推送功能由后续任务提供，当前点击仅提示）'
+    : '无未保存修改：编辑内容后此处可用（推送功能由后续任务提供）'
   updateFileStatus()
 }
 
@@ -322,15 +337,43 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   // 切换文件前必须先销毁旧适配器实例（否则 vditor 会残留上一次的 DOM 与监听）
   destroyAdapter()
   if (!elements) return
+  // 入口清空共享容器：语义=开始打开新文件，顺带清掉任何孤儿 host
   elements.editor.replaceChildren()
+
+  // per-mount host（修复挂载竞态，同探针页 src/probe/main.ts 的做法）：
+  // 本次挂载的 DOM 全部落在这个独立节点上。vditor 渲染是直接写传入容器（库行为，改不了），
+  // 挂载慢的旧文件（A）迟到 initUI 时，清空/注入的都只是自己的 host，
+  // 不会碰先挂载完成的新文件（C）的 DOM。
+  const host = document.createElement('div')
+  elements.editor.appendChild(host)
 
   const adapter =
     chosenAdapter === 'vditor' ? createVditorAdapter() : createMilkdownAdapter()
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          `挂载超时（${MOUNT_TIMEOUT_MS / 1000}s）：编辑器异步初始化未在时限内 settle，请重新打开文件重试`,
+        ),
+      )
+    }, MOUNT_TIMEOUT_MS)
+  })
+
   try {
-    await adapter.mount(elements.editor, doc.content)
+    const mountPromise = adapter.mount(host, doc.content)
+    // 超时兜底后若 mount 迟到 reject，不允许变成 unhandled rejection：
+    // 给原始 promise 预挂 no-op catch（race 仍监听原始 promise，语义不变）
+    void mountPromise.catch(() => {})
+    await Promise.race([mountPromise, timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
   } catch (err) {
+    // 失败只清理自己：销毁自己的实例 + 移除自己的 host，
+    // 绝不 replaceChildren 共享容器（可能装着竞态中先挂载完成的别的文件）
     adapter.destroy()
-    elements.editor.replaceChildren()
+    host.remove()
     if (seq !== openSeq) return
     // 旧实例已销毁，状态不能还指着旧文件：清空，避免状态与界面不一致
     app.state.path = ''
@@ -342,9 +385,10 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
     return
   }
   if (seq !== openSeq) {
-    // 挂载期间又打开了别的文件：销毁这个过期实例，不覆盖当前状态
+    // 挂载期间又打开了别的文件：只销毁这个过期实例并移除自己的 host，
+    // 不碰共享容器（里面是当前文件正在使用的 DOM）
     adapter.destroy()
-    elements.editor.replaceChildren()
+    host.remove()
     return
   }
   // vditor 挂载后默认 edit 态，这里显式对齐当前模式（首次打开为 read）
@@ -398,6 +442,11 @@ function wireToolbar(): void {
 
 function bootstrap(): void {
   buildDom()
+  // F2：模块顶层读设置失败不允许只留 console——此时 DOM 已就绪，补一条用户可见 toast
+  if (settingsReadError) {
+    showToast(`本地设置读取失败，已使用空设置：${settingsReadError}`, 'error')
+    settingsReadError = null
+  }
   settingsPanel = createSettingsPanel(app.settings, handleSaveSettings)
   elements?.settingsSlot.appendChild(settingsPanel.element)
   wireToolbar()
