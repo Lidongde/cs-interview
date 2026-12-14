@@ -717,8 +717,14 @@ export function formatPushSummary(changes: { added: number; removed: number }): 
  * getMarkdown 抛错）时同样保守保留。
  */
 export interface PushLandingDecision {
-  /** 是否把推送结果落进本地状态（sha / loadedContent / dirty=false） */
+  /** 是否把推送结果落进本地状态（loadedContent / dirty=false） */
   updateLocalState: boolean
+  /**
+   * 是否把 state.sha 同步为推送结果 sha。凡 sameDoc=true 分支一律 true：
+   * push 结果对同文档路径是权威事实，不同步会让下次推送用旧 sha 必吃 409；
+   * 同文件增量分支只同步 sha、不动 loadedContent/dirty（delta 语义不破坏）。
+   */
+  syncSha: boolean
   /** 是否清除该文件的本地草稿 */
   clearDraft: boolean
   /** 未落位/保留草稿时的用户可见说明；null = 一切正常，无需附加说明 */
@@ -733,6 +739,7 @@ export function decidePushLanding(
   if (!sameDoc) {
     return {
       updateLocalState: false,
+      syncSha: false,
       clearDraft: false,
       caveat: '文件已在推送期间切换，本地状态未更新、草稿已保留',
     }
@@ -740,6 +747,7 @@ export function decidePushLanding(
   if (liveContent === null) {
     return {
       updateLocalState: false,
+      syncSha: true,
       clearDraft: false,
       caveat: '无法读取当前编辑内容，本地状态未更新、草稿已保留',
     }
@@ -747,11 +755,12 @@ export function decidePushLanding(
   if (liveContent !== pushedContent) {
     return {
       updateLocalState: false,
+      syncSha: true,
       clearDraft: false,
       caveat: '检测到推送后的本地增量，本地状态未更新、草稿已保留',
     }
   }
-  return { updateLocalState: true, clearDraft: true, caveat: null }
+  return { updateLocalState: true, syncSha: true, clearDraft: true, caveat: null }
 }
 
 /** 在途草稿快照是否早于推送开始（早于 → 推送成功后丢弃，防复活过期草稿） */
@@ -861,8 +870,12 @@ async function handlePushButton(): Promise<void> {
         showToast(`推送成功，但清理本地草稿失败：${errText(err)}`, 'error')
       }
     }
+    // 凡同文档分支先同步远端 sha（decidePushLanding.syncSha）：增量分支只动
+    // sha、不动 loadedContent/dirty，下次推送带新 sha，不会再吃 409
+    if (landing.syncSha) {
+      app.state.sha = result.sha
+    }
     if (!landing.updateLocalState) return
-    app.state.sha = result.sha
     app.state.loadedContent = content
     app.state.dirty = false
     updateChrome()

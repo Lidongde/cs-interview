@@ -43,31 +43,35 @@ describe('formatPushSummary（推送摘要文案）', () => {
 })
 
 describe('decidePushLanding（推送落位决策）', () => {
-  it('同一文档且编辑器内容 == 推送内容 → 落位 + 清草稿，无附加说明', () => {
+  it('同一文档且编辑器内容 == 推送内容 → 落位 + 同步 sha + 清草稿，无附加说明', () => {
     const d = decidePushLanding(true, 'C0', 'C0')
     expect(d.updateLocalState).toBe(true)
+    expect(d.syncSha).toBe(true)
     expect(d.clearDraft).toBe(true)
     expect(d.caveat).toBeNull()
   })
 
-  it('同一文档但有推送后增量（I-1：继续草稿恢复/继续输入）→ 保留草稿、不落位', () => {
+  it('同一文档但有推送后增量（I-1：继续草稿恢复/继续输入）→ 保留草稿、不落位，但仍同步远端 sha', () => {
     const d = decidePushLanding(true, 'D', 'C0')
     expect(d.updateLocalState).toBe(false)
+    expect(d.syncSha).toBe(true)
     expect(d.clearDraft).toBe(false)
     expect(d.caveat).toContain('增量')
     expect(d.caveat).toContain('保留')
   })
 
-  it('同一文档但读不到编辑器内容（adapter 已空/getMarkdown 抛错）→ 保守保留草稿', () => {
+  it('同一文档但读不到编辑器内容（adapter 已空/getMarkdown 抛错）→ 保守保留草稿，同步 sha', () => {
     const d = decidePushLanding(true, null, 'C0')
     expect(d.updateLocalState).toBe(false)
+    expect(d.syncSha).toBe(true)
     expect(d.clearDraft).toBe(false)
     expect(d.caveat).toContain('保留')
   })
 
-  it('同文档判定失败（seq 变化/切换文件）→ 保留草稿、不落位', () => {
+  it('同文档判定失败（seq 变化/切换文件）→ 保留草稿、不落位、不同步 sha（不碰 state）', () => {
     const d = decidePushLanding(false, 'anything', 'C0')
     expect(d.updateLocalState).toBe(false)
+    expect(d.syncSha).toBe(false)
     expect(d.clearDraft).toBe(false)
     expect(d.caveat).toContain('切换')
   })
