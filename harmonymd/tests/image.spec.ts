@@ -2,7 +2,7 @@ import './helpers/stub-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EditorAdapter } from '../src/editor/adapter'
 import { arrayBufferToBase64 } from '../src/api/github'
-import { app, dirAssetsPath, onEditorImageCapture, sanitizeImageName, uploadImageFiles } from '../src/main'
+import { app, dirAssetsPath, handleSaveSettings, onEditorImageCapture, sanitizeImageName, uploadImageFiles } from '../src/main'
 
 // Task 12 评审修复：toast 是各拒绝/失败路径的用户可见反馈，node 下用 vi.mock 捕获
 // （vi.hoisted 先于模块求值取到可变状态，避开 TDZ）。
@@ -314,5 +314,29 @@ describe('评审修复守卫（跨仓 / 阅读态）', () => {
     expect(calls).toHaveLength(1)
     expect(insert).not.toHaveBeenCalled()
     expect(toastState.calls.some((t) => t.message.includes('已切至阅读态'))).toBe(true)
+  })
+
+  it('I-R1 设置变更使在途会话失效：handleSaveSettings 改 repo → openSeq 递增 → 复检保守不插入', async () => {
+    stubImageFetch()
+    const insert = vi.fn()
+    app.adapter = { insertAtCursor: insert } as unknown as EditorAdapter
+    const f = pngFile('pic.png')
+    f.arrayBuffer = async () => {
+      await Promise.resolve()
+      // 改仓不重开文件。origin 注参对齐「新」设置以中性化 origin 复检——
+      // 只有 openSeq 递增能拦下这次插入（钉的就是递增本身）
+      handleSaveSettings({ token: TOKEN, repo: 'other/repo', branch: BRANCH, commitTemplate: '' })
+      return new Uint8Array(PNG_MAGIC).buffer
+    }
+    try {
+      await uploadImageFiles([f], 0, { repo: 'other/repo', branch: BRANCH })
+    } finally {
+      app.adapter = null
+    }
+
+    // handleSaveSettings 尾部 refreshTree 也会发 GET；只数 PUT
+    expect(calls.filter((c) => c.init.method === 'PUT')).toHaveLength(1) // 图片已入库
+    expect(insert).not.toHaveBeenCalled() // openSeq 失配 → 保守跳过
+    expect(toastState.calls.some((t) => t.message.includes('文档已切换'))).toBe(true)
   })
 })

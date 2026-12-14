@@ -34,8 +34,9 @@ export function loadSettings(): Settings {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
-  } catch (e) {
-    console.warn('HarmonyMD: 设置存储内容不是合法 JSON，已回落默认值', e)
+  } catch {
+    // 固定文案、不携带 err：SyntaxError 消息会回显存储片段前若干字符（含 token 前缀），不进 console
+    console.warn('HarmonyMD: 设置存储内容不是合法 JSON，已回落默认值')
     return defaults()
   }
   if (parsed === null || typeof parsed !== 'object') {

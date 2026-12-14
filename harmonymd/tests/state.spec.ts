@@ -66,6 +66,15 @@ describe('loadSettings', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     warn.mockRestore()
   })
+  it('M-R2：坏 JSON 的 console.warn 用固定文案且不携带 err（SyntaxError 消息会回显存储片段含 token 前缀）', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('localStorage', makeStorage({ 'harmonymd:settings': '{"token":"sk-secret-prefix' }))
+    loadSettings()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.length).toBe(1) // 只有一个参数：固定文案
+    expect(String(warn.mock.calls[0]?.[0])).toBe('HarmonyMD: 设置存储内容不是合法 JSON，已回落默认值')
+    warn.mockRestore()
+  })
 })
 
 describe('buildCommitMessage', () => {

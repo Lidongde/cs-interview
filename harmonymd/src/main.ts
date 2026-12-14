@@ -846,7 +846,14 @@ async function restoreDraftFromBanner(): Promise<void> {
   // 丢弃恢复前旧编辑器的未落盘快照：用户显式选择了草稿内容，若放行迟到写入，
   // 恢复前输入的内容会在挂载完成后覆盖刚恢复的草稿键，造成编辑器与草稿不一致
   draftSaveRequest = null
-  await mountDocument({ path: app.state.path, sha: app.state.sha, content: draft }, seq)
+  // M-R1：挂载失败兜底与 openFile 同构——mountDocument 内部 toast 后仍会以异常冒泡，
+  // 不接住会变成 unhandled rejection，横幅已收起而文档处于半复位状态
+  try {
+    await mountDocument({ path: app.state.path, sha: app.state.sha, content: draft }, seq)
+  } catch (err) {
+    showToast(`草稿恢复失败：${errText(err)}`, 'error')
+    return
+  }
   if (seq !== openSeq) return
   // 挂载失败：mountDocument 已复位状态并 toast，这里不得再补写状态
   if (!app.adapter || !app.state.path) return
@@ -1369,7 +1376,7 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   showDraftBannerIfAny(doc.content)
 }
 
-function handleSaveSettings(next: Settings): void {
+export function handleSaveSettings(next: Settings): void {
   const cleaned: Settings = {
     token: next.token.trim(),
     repo: next.repo.trim(),
@@ -1395,6 +1402,11 @@ function handleSaveSettings(next: Settings): void {
   settingsPanel?.close()
   showToast('设置已保存', 'success')
   if (repoChanged || branchChanged) {
+    // I-R1：设置变更使在途会话失效（与 restore 路径 :844 同类窗口一并兜住）——
+    // ① 在途 openFile 的 mount seq 校验中止挂载（走挂载失败 toast，可接受）；
+    // ② 在途推送/冲突/图片上传的复检因 openSeq 失配保守跳过落位/插入（正是想要的语义）；
+    // ③ 已打开文档继续编辑不受影响（下次推送时重新捕获 openSeq）
+    openSeq++
     // M-2：repo/branch 变更后横幅上下文（旧仓文件的草稿键）已失效，收起避免跨仓误恢复；
     // 草稿本身留在 localStorage，之后重新打开那个文件仍会按需出现横幅
     hideDraftBanner()
