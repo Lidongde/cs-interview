@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { extractTocEntries } from '../src/ui/toc'
+import { extractTocEntries, jumpToHeading } from '../src/ui/toc'
 import { normalizeEol } from '../src/util/eol'
 
 // 真实样本切片（与 details.spec.ts 同源，统一走 src/util/eol.ts）
@@ -65,5 +65,112 @@ describe('extractTocEntries', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0].text).toBe('第 1 题  [单选]')
     expect(entries[0].level).toBe(3)
+  })
+
+  it('行尾闭合 # 序列剥离：### 第 1 题 ### 提取为「第 1 题」', () => {
+    expect(extractTocEntries('### 第 1 题 ###\n')).toEqual([
+      { text: '第 1 题', level: 3 },
+    ])
+    // 整行退化为空：剥完只剩开栏串、不再满足标题行 → 无条目
+    expect(extractTocEntries('### ###\n')).toEqual([])
+  })
+
+  it('# 前无空白的行尾 # 是字面量，不剥离', () => {
+    expect(extractTocEntries('# 标题#字面\n')).toEqual([
+      { text: '标题#字面', level: 1 },
+    ])
+  })
+
+  it('未闭合围栏到 EOF：其后标题全部不入目录', () => {
+    const md = [
+      '### 第 1 题',
+      '',
+      '```python',
+      '# 注释',
+      '### 看似标题',
+      '',
+    ].join('\n')
+    expect(extractTocEntries(md).map((e) => e.text)).toEqual(['第 1 题'])
+  })
+
+  it('块内带 info string 的 ```md 行不提前闭合围栏', () => {
+    const md = [
+      '### 第 1 题',
+      '',
+      '```python',
+      '# 注释',
+      '```md',
+      '### 伪标题',
+      '```',
+      '',
+      '### 第 2 题',
+    ].join('\n')
+    const entries = extractTocEntries(md)
+    expect(entries.map((e) => e.text)).toEqual(['第 1 题', '第 2 题'])
+    expect(entries.some((e) => e.text.includes('伪标题'))).toBe(false)
+  })
+
+  it('~~~ 波浪围栏内的标题同样跳过', () => {
+    const md = [
+      '### 第 1 题',
+      '',
+      '~~~',
+      '### 波浪块内的标题',
+      '~~~',
+      '',
+      '### 第 2 题',
+    ].join('\n')
+    expect(extractTocEntries(md).map((e) => e.text)).toEqual(['第 1 题', '第 2 题'])
+  })
+})
+
+/* ---- jumpToHeading 的最小 DOM 桩：只实现其触达的 API（node 环境无 document） ---- */
+function stubHeading(tag: string, text: string) {
+  const classes = new Set<string>()
+  return {
+    tagName: tag.toUpperCase(),
+    textContent: text,
+    scrolled: 0,
+    classList: {
+      add: (c: string) => classes.add(c),
+      remove: (c: string) => classes.delete(c),
+      contains: (c: string) => classes.has(c),
+    },
+    scrollIntoView() {
+      this.scrolled += 1
+    },
+  }
+}
+
+function stubEditorRoot(headings: ReturnType<typeof stubHeading>[]) {
+  return {
+    querySelectorAll(selector: string) {
+      const tags = new Set(selector.split(',').map((s) => s.trim().toUpperCase()))
+      return headings.filter((h) => tags.has(h.tagName))
+    },
+  }
+}
+
+describe('jumpToHeading', () => {
+  it('目录文本含强调符号时按归一化文本命中（normalizeText 约定）', () => {
+    // **x** 渲染后 DOM textContent 是 x；目录文本保留原始 markdown
+    const heading = stubHeading('h2', 'x')
+    const hit = jumpToHeading(
+      stubEditorRoot([heading]) as unknown as HTMLElement,
+      '**x**',
+    )
+    expect(hit).toBe(true)
+    expect(heading.scrolled).toBe(1)
+    expect(heading.classList.contains('harmonymd-toc-hit')).toBe(true)
+  })
+
+  it('未命中返回 false 且不加高亮', () => {
+    const heading = stubHeading('h2', 'x')
+    const hit = jumpToHeading(
+      stubEditorRoot([heading]) as unknown as HTMLElement,
+      'y',
+    )
+    expect(hit).toBe(false)
+    expect(heading.classList.contains('harmonymd-toc-hit')).toBe(false)
   })
 })

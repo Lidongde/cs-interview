@@ -30,7 +30,13 @@ export interface TocEntry {
 
 /** ATX 标题行：行首 1~6 个 # 且其后至少一个空白 */
 const HEADING_RE = /^(#{1,6})\s+(.+)$/
-/** 围栏代码块起始行：行首 3 个以上 ` 或 ~ */
+/**
+ * 行尾闭合 # 序列（CommonMark ATX closing sequence）：仅当 # 前有空白才算闭合
+ * （后随只允许空白）。`### 第 1 题 ###` 渲染后的 textContent 是「第 1 题」，
+ * 不剥离会导致目录文本与 DOM 文本失配（死目录项）。
+ */
+const TRAILING_CLOSE_RE = /\s+#+\s*$/
+/** 围栏代码块起始行：行首 3 个以上 ` 或 ~（后随 info string 不影响开栏） */
 const FENCE_RE = /^(`{3,}|~{3,})/
 
 /** 命中标题的临时高亮 class（样式在 main.ts 的 APP_CSS 里） */
@@ -63,21 +69,40 @@ function detailsLineSet(src: string): Set<number> {
  * 说明（超出钉死规则的最小增强，理由见报告）：真实样本 RAG.md 第 179 题里
  * 有 python 代码块，块内的 `# 文档嵌入` 是注释而非标题；渲染后它是 <pre> 里
  * 的一行，DOM 中不存在对应 <h1>，若进目录就点了跳不过去。故围栏内的行跳过。
+ *
+ * 闭合判定按 CommonMark：与开栏**同字符**、长度 ≥ 开栏、其后只允许空白
+ * （进入本函数前已 trim）。因此块内一行 ```md（嵌套围栏演示常见写法）
+ * 不会被提前判闭；开栏允许带 info string（如 ```python）。
+ * 未闭合围栏一直覆盖到 EOF。
  */
 function fenceLineSet(lines: string[]): Set<number> {
   const covered = new Set<number>()
-  let open: string | null = null
+  let openChar: string | null = null
+  let openLen = 0
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim()
-    if (open !== null) {
+    if (openChar !== null) {
       covered.add(i)
-      if (trimmed.startsWith(open)) open = null
+      let isClose = trimmed.length >= openLen
+      if (isClose) {
+        for (let j = 0; j < trimmed.length; j++) {
+          if (trimmed[j] !== openChar) {
+            isClose = false
+            break
+          }
+        }
+      }
+      if (isClose) {
+        openChar = null
+        openLen = 0
+      }
       continue
     }
     const m = trimmed.match(FENCE_RE)
     if (m) {
       covered.add(i)
-      open = m[1]
+      openChar = m[1][0]
+      openLen = m[1].length
     }
   }
   return covered
@@ -87,6 +112,9 @@ function fenceLineSet(lines: string[]): Set<number> {
  * 从 markdown 中提取标题目录（纯函数，不碰 DOM）。
  *
  * - 只认行首 ATX 标题（`^#{1,6}\s+`），文本去掉井号与首尾空白；
+ * - 行尾闭合 # 序列剥离（仅当 # 前有空白）：`### 第 1 题 ###` → 「第 1 题」；
+ *   `# 标题#字面`（# 前无空白）不剥离；`### ###` 剥完只剩开栏串、不再满足
+ *   HEADING_RE，自然按无标题处理；
  * - details 块内部的行跳过（答案区碎片，不是标题）；
  * - 围栏代码块内的行跳过（代码注释不是标题）。
  */
@@ -99,7 +127,7 @@ export function extractTocEntries(markdown: string): TocEntry[] {
   const entries: TocEntry[] = []
   for (let i = 0; i < lines.length; i++) {
     if (skipped.has(i) || fenced.has(i)) continue
-    const m = lines[i].match(HEADING_RE)
+    const m = lines[i].replace(TRAILING_CLOSE_RE, '').match(HEADING_RE)
     if (!m) continue
     const text = m[2].trim()
     if (!text) continue
