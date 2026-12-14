@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HarmonyMD 编辑器探针页（Task 6 Phase 1）</title>
+    <style>
+      body {
+        margin: 0 auto;
+        max-width: 1720px;
+        padding: 16px 24px 48px;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      #file-meta {
+        font-size: 13px;
+        margin-top: 6px;
+        white-space: pre-wrap;
+      }
+      #sides {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        margin-top: 16px;
+      }
+      @media (max-width: 960px) {
+        #sides {
+          grid-template-columns: 1fr;
+        }
+      }
+      .side {
+        border: 1px solid #d0d0d0;
+        border-radius: 8px;
+        padding: 12px;
+        min-width: 0;
+      }
+      .side-head {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+      }
+      .side-head h2 {
+        margin: 4px 0;
+        font-size: 16px;
+      }
+      .status {
+        font-size: 13px;
+        white-space: pre-wrap;
+      }
+      .editor-frame {
+        border: 1px solid #bcbcbc;
+        border-radius: 6px;
+        height: 480px;
+        overflow: auto;
+        margin: 8px 0;
+      }
+      .editor-host {
+        min-height: 100%;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 8px 0;
+      }
+      .controls button {
+        padding: 4px 12px;
+        cursor: pointer;
+      }
+      .controls button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      .results h3 {
+        margin: 12px 0 4px;
+        font-size: 14px;
+      }
+      pre.result {
+        white-space: pre-wrap;
+        word-break: break-all;
+        border: 1px solid #e0e0e0;
+        border-radius: 4px;
+        padding: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+        min-height: 1.2em;
+        margin: 0;
+        font-family: Consolas, "Courier New", monospace;
+      }
+      .result-change {
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      #rules {
+        margin-top: 24px;
+        border-top: 1px solid #d0d0d0;
+        padding-top: 12px;
+        font-size: 14px;
+      }
+      #rules code {
+        background: #f4f4f4;
+        padding: 1px 4px;
+        border-radius: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>HarmonyMD 编辑器探针页 — Task 6 Phase 1</h1>
+    <section id="file-zone">
+      <label>
+        选择本地 Markdown 文件（File API 本地读取，不上传、无路径依赖）：
+        <input type="file" id="file-input" accept=".md,.markdown,.mdx,text/markdown,text/plain" />
+      </label>
+      <div id="file-meta">未选择文件</div>
+    </section>
+    <main id="sides"></main>
+    <section id="rules">
+      <h2>判定规则清单（task-6-brief 原文逐字）</h2>
+      <ul>
+        <li>① 阅读态点 summary 可展开/收起 ② 编辑态改解析正文 ③ 导出 diff=0 ④ 全文连续输入 200 字无明显卡顿</li>
+        <li>另测 <code>nowcoder_data/output/ZooKeeper.md</code> 的 <code>\(...\)</code> 公式导出后逐字保留</li>
+        <li>判定：硬指标（diff=0、折叠交互）任一不满足者出局；双满足 → 默认 Milkdown（保真先例更强，spec §5.2）；双出局 → 计划文件追加 Task 5b 降级方案（原子块+源码面板）后再继续 Task 7</li>
+      </ul>
+    </section>
+    <script type="module" src="/src/probe/main.ts"></script>
+  </body>
+</html>
