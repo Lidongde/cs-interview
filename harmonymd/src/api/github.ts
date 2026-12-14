@@ -43,6 +43,23 @@ export function toBase64Utf8(content: string): string {
   return btoa(binary)
 }
 
+/**
+ * 二进制字节 → 裸 base64（无 data: 前缀），GitHub Contents API 的 wire 格式。
+ *
+ * 与 toBase64Utf8 的区别：字节已经是最终形态，绝不能再过 TextEncoder
+ * （那会把图片字节当 UTF-8 文本重新编一遍，GitHub 上就是损坏文件）。
+ * 0x8000 分块：整体 spread 超过引擎参数上限会栈溢出，大图必炸。
+ */
+export function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf)
+  const chunkSize = 0x8000
+  const chunks: string[] = []
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)))
+  }
+  return btoa(chunks.join(''))
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -317,11 +334,15 @@ export function githubClient(token: string): GitHubClient {
     sha: string,
     message: string,
     branch: string,
+    opts?: { rawContentBase64?: boolean },
   ): Promise<CommitResult> {
     const url = `${API_BASE}/repos/${repoPath(repo)}/contents/${encodePath(path)}`
     const payload: Record<string, unknown> = {
       message,
-      content: toBase64Utf8(content),
+      // 默认 content 是 UTF-8 文本，过 toBase64Utf8 编码；
+      // 二进制（图片）场景由调用方先 arrayBufferToBase64，走 rawContentBase64 原样上线，
+      // 否则裸 base64 会被再编码一层，GitHub 上就是损坏文件。
+      content: opts?.rawContentBase64 ? content : toBase64Utf8(content),
       branch,
     }
     // sha 为空字符串 = 新建文件：GitHub 拒绝带空 sha 的请求，必须整个省略

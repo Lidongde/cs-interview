@@ -44,7 +44,7 @@ export interface GitHubClient {
   listTree(repo: string, branch: string): Promise<TreeEntry[]>
   /** 读取单个文件原文 */
   getFileRaw(repo: string, path: string, ref: string): Promise<FileDoc>
-  /** 写回文件；sha 为空字符串表示新建文件 */
+  /** 写回文件；sha 为空字符串表示新建文件；rawContentBase64=true 时 content 已是裸 base64（二进制图片），不再做 UTF-8 编码 */
   putFile(
     repo: string,
     path: string,
@@ -52,5 +52,6 @@ export interface GitHubClient {
     sha: string,
     message: string,
     branch: string,
+    opts?: { rawContentBase64?: boolean },
   ): Promise<CommitResult>
 }

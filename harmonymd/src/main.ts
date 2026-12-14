@@ -26,7 +26,7 @@
  * 一键回推与变更摘要（T10）；不含冲突横幅（T11）。
  */
 
-import { githubClient, ConflictError } from './api/github'
+import { githubClient, ConflictError, arrayBufferToBase64 } from './api/github'
 import type { CommitResult, FileDoc } from './api/types'
 import type { EditorAdapter, EditorMode } from './editor/adapter'
 import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
@@ -362,6 +362,11 @@ function buildDom(): void {
     modeButton: requireElement<HTMLButtonElement>('harmonymd-btn-mode'),
     pushButton: requireElement<HTMLButtonElement>('harmonymd-btn-push'),
   }
+
+  // 图片上传（Task 12）：编辑容器 capture 阶段接 paste/drop，先于编辑器内核；
+  // 只在这里注册一次，处理器读 live state（mode/path/settings），与挂载、切换无关
+  elements.editor.addEventListener('paste', onEditorImageCapture, true)
+  elements.editor.addEventListener('drop', onEditorImageCapture, true)
 }
 
 function setTreeMessage(message: string): void {
@@ -663,6 +668,115 @@ function hideConflictBanner(): void {
   if (!elements) return
   elements.conflictBannerMessage.textContent = ''
   elements.conflictBanner.classList.remove('harmonymd-visible')
+}
+
+// ---------------------------------------------------------------------------
+// 图片上传入库（Task 12）：编辑容器 paste/drop 捕获图片 → PUT assets/ → 插入引用。
+// 纪律：失败只 toast 不插入不留占位符；Date.now 前缀使命名冲突实际不可能，
+// 冲突（422/409）不重试；上传期间不锁编辑器（独立 PUT、不同路径，与推送并发无害）。
+// ---------------------------------------------------------------------------
+
+/** 计划钉死的提交文案 */
+const IMAGE_COMMIT_MESSAGE = 'docs: add image via HarmonyMD'
+
+/**
+ * 文件名净化：去目录（/ 与 \）、非法字符折叠为 '-'（保留中文等 Unicode 字母
+ * 数字与 . _ -，扩展名整段保留）、空名兜底 'image'。
+ */
+export function sanitizeImageName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  const cleaned = base.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+|[-]+$/g, '')
+  return /\p{L}|\p{N}/u.test(cleaned) ? cleaned : 'image'
+}
+
+/** 文档路径 → 图片资产目录：最后一个 '/' 前缀 + 'assets'；根文档返回 'assets' */
+export function dirAssetsPath(docPath: string): string {
+  const slash = docPath.lastIndexOf('/')
+  return slash === -1 ? 'assets' : `${docPath.slice(0, slash)}/assets`
+}
+
+/** 从 paste/drop 事件提取图片文件（files 优先，items 兜底）；非 image 不收集 */
+function extractImageFiles(e: Event): File[] {
+  const transfer = (e as ClipboardEvent).clipboardData ?? (e as DragEvent).dataTransfer
+  const out: File[] = []
+  if (!transfer) return out
+  for (const f of Array.from(transfer.files)) {
+    if (f.type.startsWith('image/')) out.push(f)
+  }
+  if (out.length === 0) {
+    for (const item of Array.from(transfer.items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile()
+        if (f) out.push(f)
+      }
+    }
+  }
+  return out
+}
+
+/** 守卫：仅 edit 态 + 有 doc + repo/branch/token 齐备才处理 */
+function imageUploadAllowed(): boolean {
+  const { token, repo, branch } = app.settings
+  return app.state.mode === 'edit' && !!app.state.path && !!token && !!repo && !!branch
+}
+
+/**
+ * paste/drop 捕获处理器（capture 阶段，先于编辑器内核）。
+ * 非 image 项或守卫不齐 → 不拦截不提示，交还默认行为；
+ * 有 image 且守卫齐 → preventDefault（drop 还挡住浏览器直接打开文件）并上传。
+ */
+function onEditorImageCapture(e: Event): void {
+  const files = extractImageFiles(e)
+  if (files.length === 0 || !imageUploadAllowed()) return
+  e.preventDefault()
+  void uploadImageFiles(files)
+}
+
+/**
+ * 逐个（顺序、不并行）上传图片并在成功后于光标处插入引用。
+ * seqAtUpload 仅测试注入（与 handleConflict.ctx.seqAtPush 同款口径）：
+ * 省略时捕获当前 openSeq；await 返回后校验 openSeq 与 adapter——失配则图片
+ * 已入库但不插入（明示远端路径），绝不写进已切换的文档。
+ */
+export async function uploadImageFiles(files: File[], seqAtUpload?: number): Promise<void> {
+  const { repo, branch, token } = app.settings
+  const client = githubClient(token ?? '')
+  for (const file of files) {
+    const name = `${Date.now()}-${sanitizeImageName(file.name)}`
+    const dir = dirAssetsPath(app.state.path ?? '')
+    let bytes: ArrayBuffer
+    try {
+      bytes = await file.arrayBuffer()
+    } catch (err) {
+      showToast(`图片读取失败：${errText(err)}；未插入引用`, 'error')
+      continue
+    }
+    const seq = seqAtUpload ?? openSeq
+    try {
+      await client.putFile(
+        repo,
+        `${dir}/${name}`,
+        arrayBufferToBase64(bytes),
+        '',
+        IMAGE_COMMIT_MESSAGE,
+        branch,
+        { rawContentBase64: true },
+      )
+    } catch (err) {
+      // 上传失败（含 422/409）：只 toast、不插入 markdown、不留占位符、不重试
+      showToast(`图片上传失败（${dir}/${name}）：${errText(err)}；未插入引用`, 'error')
+      continue
+    }
+    if (seq !== openSeq || !app.adapter) {
+      showToast(`图片已入库但文档已切换：${dir}/${name}`, 'info')
+      continue
+    }
+    try {
+      app.adapter.insertAtCursor(`![](assets/${name})`)
+    } catch (err) {
+      showToast(`图片已入库，但插入引用失败：${dir}/${name}；${errText(err)}`, 'error')
+    }
+  }
 }
 
 /** 「继续草稿」：用草稿内容重建编辑器（复用 mountDocument 管线），恢复后 dirty=true */
