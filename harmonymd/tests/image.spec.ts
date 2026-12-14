@@ -2,7 +2,16 @@ import './helpers/stub-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EditorAdapter } from '../src/editor/adapter'
 import { arrayBufferToBase64 } from '../src/api/github'
-import { app, dirAssetsPath, sanitizeImageName, uploadImageFiles } from '../src/main'
+import { app, dirAssetsPath, onEditorImageCapture, sanitizeImageName, uploadImageFiles } from '../src/main'
+
+// Task 12 评审修复：toast 是各拒绝/失败路径的用户可见反馈，node 下用 vi.mock 捕获
+// （vi.hoisted 先于模块求值取到可变状态，避开 TDZ）。
+const toastState = vi.hoisted(() => ({ calls: [] as Array<{ message: string; kind?: string }> }))
+vi.mock('../src/ui/toast', () => ({
+  showToast: (message: string, kind?: string) => {
+    toastState.calls.push({ message, kind })
+  },
+}))
 
 // Task 12 图片上传入库。stub-dom 说明见 tests/helpers/stub-dom.ts。
 // 编排用例沿 conflict.spec 的 mock fetch 基建：只测「PUT 目标 / 内容 / sha 省略 /
@@ -21,6 +30,17 @@ const FIXED_NOW = 1734163200000
 type Call = { url: string; init: Record<string, any> }
 let calls: Call[] = []
 let stored: Map<string, string>
+
+/** 与原 1MB 用例同款种子伪随机字节生成器（LCG），供分块往返断言复用 */
+function seededBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length)
+  let seed = 42
+  for (let i = 0; i < bytes.length; i++) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    bytes[i] = seed & 0xff
+  }
+  return bytes
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -61,6 +81,7 @@ function pngFile(name: string): File {
 
 beforeEach(() => {
   stored = new Map()
+  toastState.calls = []
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => (stored.has(k) ? (stored.get(k) as string) : null),
     setItem: (k: string, v: string) => void stored.set(k, String(v)),
@@ -89,12 +110,26 @@ describe('arrayBufferToBase64（二进制 → 裸 base64）', () => {
   })
 
   it('1MB 随机字节分块往返一致', () => {
-    const bytes = new Uint8Array(1024 * 1024)
-    let seed = 42
+    const bytes = seededBytes(1024 * 1024)
+    const b64 = arrayBufferToBase64(bytes.buffer)
+    const decoded = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    expect(decoded.length).toBe(bytes.length)
+    let same = true
     for (let i = 0; i < bytes.length; i++) {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff
-      bytes[i] = seed & 0xff
+      if (decoded[i] !== bytes[i]) {
+        same = false
+        break
+      }
     }
+    expect(same).toBe(true)
+  })
+
+  it('空 buffer → 空串（评审 M-3）', () => {
+    expect(arrayBufferToBase64(new ArrayBuffer(0))).toBe('')
+  })
+
+  it('整块 + 尾残块（0x8000+7）往返一致（评审 M-3）', () => {
+    const bytes = seededBytes(0x8000 + 7)
     const b64 = arrayBufferToBase64(bytes.buffer)
     const decoded = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
     expect(decoded.length).toBe(bytes.length)
@@ -144,7 +179,7 @@ describe('uploadImageFiles（上传编排）', () => {
     const insert = vi.fn()
     app.adapter = { insertAtCursor: insert } as unknown as EditorAdapter
     try {
-      await uploadImageFiles([pngFile('截图 test.png')])
+      await uploadImageFiles([pngFile('截图 test.png')], undefined, { repo: REPO, branch: BRANCH })
     } finally {
       app.adapter = null
     }
@@ -189,5 +224,95 @@ describe('uploadImageFiles（上传编排）', () => {
 
     expect(calls).toHaveLength(1) // PUT 已发生（图片在远端）
     expect(insert).not.toHaveBeenCalled() // 但不写入已切换的文档
+  })
+
+  it('多文件批次第一个失败 → continue 语义：第二个仍上传并插入（评审缺口 #2）', async () => {
+    calls = []
+    let n = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: any, init: any) => {
+        calls.push({ url: String(url), init: init ?? {} })
+        n++
+        // 422 不可重试（request() 只重试网络层 throw 与限流），避开重试预算干扰计数
+        if (n === 1) return jsonResponse({ message: 'unprocessable' }, 422)
+        return jsonResponse({
+          content: { sha: 'f'.repeat(40), html_url: 'https://example.com/img' },
+          commit: { sha: 'd'.repeat(40) },
+        })
+      }),
+    )
+    const insert = vi.fn()
+    app.adapter = { insertAtCursor: insert } as unknown as EditorAdapter
+    try {
+      await uploadImageFiles([pngFile('a.png'), pngFile('b.png')], undefined, {
+        repo: REPO,
+        branch: BRANCH,
+      })
+    } finally {
+      app.adapter = null
+    }
+
+    expect(calls).toHaveLength(2) // 两个 PUT 都发生（第一个抛错只中止该文件）
+    expect(insert).toHaveBeenCalledTimes(1)
+    expect(insert).toHaveBeenCalledWith(`![](assets/${FIXED_NOW}-b.png)`)
+    expect(toastState.calls.some((t) => t.message.includes('a.png') && t.message.includes('上传失败'))).toBe(true)
+  })
+})
+
+describe('评审修复守卫（跨仓 / 阅读态）', () => {
+  it('I-1 捕获时来源失配（pushOrigin 为空）→ 拒绝上传 + toast，PUT 不发生', () => {
+    stubImageFetch()
+    const preventDefault = vi.fn()
+    const e = {
+      clipboardData: { files: [pngFile('pic.png')], items: [] },
+      preventDefault,
+    } as unknown as Event
+    // 测试文件全程未走 openFile，模块 pushOrigin 保持 null =「无法确认来源」
+    onEditorImageCapture(e)
+
+    expect(preventDefault).toHaveBeenCalledTimes(1) // 挡掉 vditor 默认粘贴（防 base64 嵌入）
+    expect(calls).toHaveLength(0) // 上传被拒
+    expect(toastState.calls.some((t) => t.message.includes('仓库配置已变更'))).toBe(true)
+  })
+
+  it('I-1 复检时来源失配（上传 RTT 内改 repo 不重开）→ PUT 已发生但不插入 + toast 含路径', async () => {
+    stubImageFetch()
+    const insert = vi.fn()
+    app.adapter = { insertAtCursor: insert } as unknown as EditorAdapter
+    try {
+      // originAtUpload 显式注入「上传时点来源=other/repo」，模拟捕获后设置被改
+      await uploadImageFiles([pngFile('pic.png')], undefined, { repo: 'other/repo', branch: BRANCH })
+    } finally {
+      app.adapter = null
+    }
+
+    expect(calls).toHaveLength(1) // 图片已入库（上传时点目标仓）
+    expect(insert).not.toHaveBeenCalled() // 引用不写进老文档（新仓渲染必裂链）
+    const msg = toastState.calls.find((t) => t.message.includes('文档上下文已变更'))?.message ?? ''
+    expect(msg).toContain('pic.png')
+  })
+
+  it('I-2 复检时已切阅读态 → PUT 已发生但不插入 + toast（引用悬空不可推送）', async () => {
+    stubImageFetch()
+    const insert = vi.fn()
+    app.adapter = { insertAtCursor: insert } as unknown as EditorAdapter
+    const f = pngFile('pic.png')
+    // arrayBuffer 挂起期间把 mode 切到 read（模拟上传 RTT 内 setMode）
+    f.arrayBuffer = async () => {
+      await Promise.resolve()
+      app.state.mode = 'read'
+      return new Uint8Array(PNG_MAGIC).buffer
+    }
+    try {
+      await uploadImageFiles([f], undefined, { repo: REPO, branch: BRANCH })
+    } finally {
+      app.adapter = null
+      app.state.mode = 'edit'
+    }
+
+    expect(calls).toHaveLength(1)
+    expect(insert).not.toHaveBeenCalled()
+    expect(toastState.calls.some((t) => t.message.includes('已切至阅读态'))).toBe(true)
   })
 })

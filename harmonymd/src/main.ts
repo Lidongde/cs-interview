@@ -363,10 +363,11 @@ function buildDom(): void {
     pushButton: requireElement<HTMLButtonElement>('harmonymd-btn-push'),
   }
 
-  // 图片上传（Task 12）：编辑容器 capture 阶段接 paste/drop，先于编辑器内核；
-  // 只在这里注册一次，处理器读 live state（mode/path/settings），与挂载、切换无关
+  // 图片上传（Task 12）：编辑容器 capture 阶段接 paste/drop/dragover，先于编辑器内核；
+  // 只在这里注册一次，处理器读 live state（mode/path/settings/pushOrigin），与挂载、切换无关
   elements.editor.addEventListener('paste', onEditorImageCapture, true)
   elements.editor.addEventListener('drop', onEditorImageCapture, true)
+  elements.editor.addEventListener('dragover', onEditorDragOverCapture, true) // 仅带 image 时放行 drop
 }
 
 function setTreeMessage(message: string): void {
@@ -723,22 +724,50 @@ function imageUploadAllowed(): boolean {
 /**
  * paste/drop 捕获处理器（capture 阶段，先于编辑器内核）。
  * 非 image 项或守卫不齐 → 不拦截不提示，交还默认行为；
- * 有 image 且守卫齐 → preventDefault（drop 还挡住浏览器直接打开文件）并上传。
+ * 有 image 且守卫齐但来源失配（跨仓，含来源为空）→ 拒绝上传并 toast（同时挡掉
+ * 默认粘贴，否则 vditor 会把图片嵌成 base64）；
+ * 来源匹配 → preventDefault（drop 还挡住浏览器直接打开文件）并上传。
  */
-function onEditorImageCapture(e: Event): void {
+export function onEditorImageCapture(e: Event): void {
   const files = extractImageFiles(e)
   if (files.length === 0 || !imageUploadAllowed()) return
+  // 跨仓防线（对齐推送流 checkPushOrigin）：改 repo/branch 不重开文件时拒绝上传，
+  // 防止图片 PUT 进新仓的老文档目录、引用却指向老仓（网页渲染永久裂链）
+  const originIssue = checkPushOrigin(pushOrigin, {
+    repo: app.settings.repo ?? '',
+    branch: app.settings.branch ?? '',
+  })
+  if (originIssue) {
+    e.preventDefault()
+    showToast('仓库配置已变更，请重新打开文件后再上传', 'error')
+    return
+  }
   e.preventDefault()
   void uploadImageFiles(files)
 }
 
 /**
- * 逐个（顺序、不并行）上传图片并在成功后于光标处插入引用。
- * seqAtUpload 仅测试注入（与 handleConflict.ctx.seqAtPush 同款口径）：
- * 省略时捕获当前 openSeq；await 返回后校验 openSeq 与 adapter——失配则图片
- * 已入库但不插入（明示远端路径），绝不写进已切换的文档。
+ * dragover 捕获处理器：仅当拖拽携带 image 文件时 preventDefault——这是 drop 的
+ * 准入信号（不拦则浏览器对拖入文件执行默认打开，我们的 drop 处理器拿不到控制权）；
+ * 无 image 项不拦截，文本/链接拖放行为不变。与 paste/drop 同点注册。
  */
-export async function uploadImageFiles(files: File[], seqAtUpload?: number): Promise<void> {
+function onEditorDragOverCapture(e: Event): void {
+  if (extractImageFiles(e).length === 0) return
+  e.preventDefault()
+}
+
+/**
+ * 逐个（顺序、不并行）上传图片并在成功后于光标处插入引用。
+ * seqAtUpload / originAtUpload 仅测试注入（与 handleConflict.ctx.seqAtPush 同款口径）：
+ * 省略时捕获当前 openSeq 与模块 pushOrigin。await 返回后做在途复检——
+ * seq 失配 / 已切阅读态 / 来源失配（含来源为空）任一命中则图片已入库但不插入
+ * （明示远端路径），绝不把引用写进已变更的文档上下文。
+ */
+export async function uploadImageFiles(
+  files: File[],
+  seqAtUpload?: number,
+  originAtUpload: PushOrigin | null = pushOrigin,
+): Promise<void> {
   const { repo, branch, token } = app.settings
   const client = githubClient(token ?? '')
   for (const file of files) {
@@ -769,6 +798,22 @@ export async function uploadImageFiles(files: File[], seqAtUpload?: number): Pro
     }
     if (seq !== openSeq || !app.adapter) {
       showToast(`图片已入库但文档已切换：${dir}/${name}`, 'info')
+      continue
+    }
+    // 在途纪律：RTT 内切阅读态 → 程序化插入会绕过 handleEditorChange 的 mode 门控
+    // （dirty 不置、草稿不存，引用悬空不可推送），保守不插入
+    if (app.state.mode !== 'edit') {
+      showToast(`图片已入库但已切至阅读态，未插入引用：${dir}/${name}`, 'info')
+      continue
+    }
+    // 跨仓防线（对齐推送流）：上传 RTT 内改 repo/branch 不重开文件 → 图片已入上传
+    // 时点目标仓，但引用写进老文档会在新仓渲染成裂链；来源为空同样拒绝
+    const originIssue = checkPushOrigin(originAtUpload, {
+      repo: app.settings.repo ?? '',
+      branch: app.settings.branch ?? '',
+    })
+    if (originIssue) {
+      showToast(`图片已入库但文档上下文已变更，未插入引用：${dir}/${name}`, 'info')
       continue
     }
     try {
