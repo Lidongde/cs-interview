@@ -706,6 +706,59 @@ export function formatPushSummary(changes: { added: number; removed: number }): 
   return `已推送：+${changes.added} −${changes.removed} 行`
 }
 
+/**
+ * 推送落位决策（纯函数，供单测）：putFile 成功后决定「状态落位 + 草稿清除」怎么做。
+ *
+ * 草稿门控清除的理由（评审 I-1）：推送在途期间可能出现未发送增量——
+ * 「继续草稿」恢复（同一 sha 重建编辑器为草稿内容）或用户继续输入。
+ * 此时清掉草稿会丢增量、置 dirty=false 会违反「editor == loadedContent
+ * 才允许 dirty=false」不变式；保留的草稿在重开文件时横幅语义依然正确
+ * （draft ≠ 远端 → 提示属实）。liveContent 读不到（adapter 已空或
+ * getMarkdown 抛错）时同样保守保留。
+ */
+export interface PushLandingDecision {
+  /** 是否把推送结果落进本地状态（sha / loadedContent / dirty=false） */
+  updateLocalState: boolean
+  /** 是否清除该文件的本地草稿 */
+  clearDraft: boolean
+  /** 未落位/保留草稿时的用户可见说明；null = 一切正常，无需附加说明 */
+  caveat: string | null
+}
+
+export function decidePushLanding(
+  sameDoc: boolean,
+  liveContent: string | null,
+  pushedContent: string,
+): PushLandingDecision {
+  if (!sameDoc) {
+    return {
+      updateLocalState: false,
+      clearDraft: false,
+      caveat: '文件已在推送期间切换，本地状态未更新、草稿已保留',
+    }
+  }
+  if (liveContent === null) {
+    return {
+      updateLocalState: false,
+      clearDraft: false,
+      caveat: '无法读取当前编辑内容，本地状态未更新、草稿已保留',
+    }
+  }
+  if (liveContent !== pushedContent) {
+    return {
+      updateLocalState: false,
+      clearDraft: false,
+      caveat: '检测到推送后的本地增量，本地状态未更新、草稿已保留',
+    }
+  }
+  return { updateLocalState: true, clearDraft: true, caveat: null }
+}
+
+/** 在途草稿快照是否早于推送开始（早于 → 推送成功后丢弃，防复活过期草稿） */
+export function shouldDropPendingDraft(at: number, pushStartedAt: number): boolean {
+  return at <= pushStartedAt
+}
+
 /** 推送进行中标志：与 updateChrome 的按钮禁用联动（防双击） */
 let pushInFlight = false
 
@@ -713,8 +766,11 @@ let pushInFlight = false
  * 推送当前文件到远端。
  *
  * 竞态方案（在途判定兜底）：repo/branch/path/sha/loadedContent/content 全部在
- * 点击瞬间捕获为常量；await 返回后比对 state 是否仍是「同一文件、同一基线 sha」，
- * 不一致（推送期间切换了文件或改了设置）则只报推送结果、不动本地状态。
+ * 点击瞬间捕获为常量；await 返回后按五元组（四元组 + openSeq）判定是否仍是
+ * 「同一文件、同一基线、同一挂载」——openSeq 兜住「继续草稿恢复」这类同 sha
+ * 重建编辑器的场景（评审 I-1）。同文档时再比对编辑器实时内容与推送内容：
+ * 一致才清草稿并落位（decidePushLanding），有增量/读不到/已切换则保守保留
+ * 草稿、不动本地状态，并 toast 说明。
  * 草稿快照按登记时刻（at）清理：只丢早于推送开始的旧快照，防止复活过期草稿。
  * putFile 网络流不做自动化测试（mock fetch 成本高），靠人工验收清单覆盖。
  */
@@ -745,10 +801,20 @@ async function handlePushButton(): Promise<void> {
     return
   }
   const message = buildCommitMessage(app.settings.commitTemplate, path)
+  // 空模板守卫：空 commit message 会被 GitHub 拒绝，提前给出可读错误
+  //（设置面板对空白模板已有 fallback 兜底，此处为纵深防御）
+  if (!message.trim()) {
+    showToast('提交信息为空，请检查设置中的 Commit 模板', 'error')
+    return
+  }
   const pushStartedAt = Date.now()
-  pushInFlight = true
-  updateChrome() // 立即禁用按钮（防双击）
+  // openSeq 在 openFile / 「继续草稿」恢复时自增：推送在途期间发生过
+  // 恢复或切换 → 五元组失配 → 保守跳过落位（评审 I-1）
+  const seqAtPush = openSeq
   try {
+    // 置位与首次刷新都在 try 内：任何意外抛错都由 finally 复位，按钮不会永久禁用
+    pushInFlight = true
+    updateChrome() // 立即禁用按钮（防双击）
     const result = await githubClient(app.settings.token).putFile(
       repo,
       path,
@@ -757,32 +823,45 @@ async function handlePushButton(): Promise<void> {
       message,
       branch,
     )
-    // 只清早于推送开始的在途草稿快照：其内容先于本次推送捕获，放行会在
-    // clearDraft 之后把旧内容写回草稿（复活过期草稿）；推送开始后的新输入
-    // （at 更大）是真实的未推送增量，必须保留
-    if (draftSaveRequest && draftSaveRequest.at <= pushStartedAt) {
-      draftSaveRequest = null
+    // 编辑器当前内容：adapter 已空或读取抛错 → null（decidePushLanding 保守处理）
+    let liveContent: string | null = null
+    try {
+      liveContent = app.adapter ? app.adapter.getMarkdown() : null
+    } catch {
+      liveContent = null
     }
-    const changes = countLineChanges(normalizeEol(loadedContent), normalizeEol(content))
-    const stillSameDoc =
+    // 五元组同文档判定：seq 兜住「继续草稿恢复」（同 sha 重建编辑器）这类
+    // 四元组看不出的文档重建（评审 I-1）
+    const sameDoc =
+      openSeq === seqAtPush &&
       app.state.repo === repo &&
       app.state.branch === branch &&
       app.state.path === path &&
       app.state.sha === sha
+    const landing = decidePushLanding(sameDoc, liveContent, content)
+    // 只清早于推送开始的在途草稿快照：其内容先于本次推送捕获，放行会在
+    // clearDraft 之后把旧内容写回草稿（复活过期草稿）；推送开始后的新输入
+    // （at 更大）是真实的未推送增量，必须保留
+    if (draftSaveRequest && shouldDropPendingDraft(draftSaveRequest.at, pushStartedAt)) {
+      draftSaveRequest = null
+    }
+    const changes = countLineChanges(normalizeEol(loadedContent), normalizeEol(content))
     // 计划钉死顺序：toast 摘要 → clearDraft → 状态落位（dirty=false、loadedContent/sha）
     showToast(
-      stillSameDoc
-        ? formatPushSummary(changes)
-        : `${formatPushSummary(changes)}（文件已在推送期间切换，本地状态未更新）`,
+      landing.caveat
+        ? `${formatPushSummary(changes)}（${landing.caveat}）`
+        : formatPushSummary(changes),
       'success',
     )
-    try {
-      clearDraft(draftKey(repo, branch, path))
-    } catch (err) {
-      // 清草稿失败不回滚推送（内容已上远端）；提示用户，状态照常落位
-      showToast(`推送成功，但清理本地草稿失败：${errText(err)}`, 'error')
+    if (landing.clearDraft) {
+      try {
+        clearDraft(draftKey(repo, branch, path))
+      } catch (err) {
+        // 清草稿失败不回滚推送（内容已上远端）；提示用户，状态照常落位
+        showToast(`推送成功，但清理本地草稿失败：${errText(err)}`, 'error')
+      }
     }
-    if (!stillSameDoc) return
+    if (!landing.updateLocalState) return
     app.state.sha = result.sha
     app.state.loadedContent = content
     app.state.dirty = false
