@@ -513,42 +513,66 @@ let draftBannerContext: { key: string; remoteContent: string } | null = null
 /** 草稿保存防抖时长（与目录刷新同一约定：800ms，见 util/debounce.ts） */
 const DRAFT_SAVE_DEBOUNCE_MS = 800
 
-/** 最近一次排队的草稿写入请求（防抖任务触发时读取；adapter 实例即文件身份） */
-let draftSaveRequest: { adapter: EditorAdapter } | null = null
+/**
+ * 草稿写入请求：登记时对「草稿键 + 内容」做快照（评审 I-1/M-1 选型 b）。
+ *
+ * 键与内容在同一时刻从同一份 app.state 成对构造，写入时不再读适配器、
+ * 也不再读当前 state——因此销毁适配器（挂载竞态窗口）、切换文件、
+ * 修改设置都不会让写入串键或丢写：快照写的就是登记时那份文件↔内容对应关系。
+ */
+export interface DraftSaveRequest {
+  key: string
+  content: string
+}
 
-function saveDraftNow(req: { adapter: EditorAdapter }): void {
-  if (!app.state.path) return
+/** 最近一次排队的草稿写入请求（防抖任务触发时读取） */
+let draftSaveRequest: DraftSaveRequest | null = null
+
+function saveDraftNow(req: DraftSaveRequest): void {
   try {
-    saveDraft(
-      draftKey(app.state.repo, app.state.branch, app.state.path),
-      req.adapter.getMarkdown(),
-    )
+    saveDraft(req.key, req.content)
   } catch (err) {
     // localStorage 可能抛 QuotaExceededError 等：落 toast，不静默（红线）
     showToast(`草稿保存失败：${errText(err)}`, 'error')
   }
 }
 
+/** 从当前状态构造快照；适配器缺失或 getMarkdown 失败时返回 null（不登记） */
+function buildDraftSaveRequest(): DraftSaveRequest | null {
+  const key = currentDraftKey()
+  const adapter = app.adapter
+  if (!key || !adapter) return null
+  let content: string
+  try {
+    content = adapter.getMarkdown()
+  } catch (err) {
+    showToast(`草稿保存失败：${errText(err)}`, 'error')
+    return null
+  }
+  return { key, content }
+}
+
 const scheduleDraftSave = debounce(() => {
   const req = draftSaveRequest
   draftSaveRequest = null
-  // 适配器实例已换（重新挂载了别的文件）→ 丢弃，避免把旧文件内容写进新文件的草稿键
-  if (!req || req.adapter !== app.adapter || !app.state.path) return
+  // 不做失效丢弃：快照自洽（见 DraftSaveRequest 注释），迟到落盘正是 I-1 丢写窗口的补救
+  if (!req) return
   saveDraftNow(req)
 }, DRAFT_SAVE_DEBOUNCE_MS)
 
-/** 由 handleEditorChange（edit 态门控内）调用：登记写入请求并排防抖任务 */
-function requestDraftSave(): void {
-  if (!app.adapter) return
-  draftSaveRequest = { adapter: app.adapter }
+/** 由 handleEditorChange（edit 态门控内）调用：登记内容快照并排防抖任务 */
+export function requestDraftSave(): void {
+  const req = buildDraftSaveRequest()
+  if (!req) return
+  draftSaveRequest = req
   scheduleDraftSave()
 }
 
-/** 打开新文件前调用：把当前文件尚未落盘的草稿立即写入，避免防抖窗口内的编辑丢失 */
-function flushDraftSave(): void {
+/** 打开新文件前调用：把当前快照立即落盘，避免防抖窗口内的编辑丢失 */
+export function flushDraftSave(): void {
   const req = draftSaveRequest
   draftSaveRequest = null
-  if (!req || req.adapter !== app.adapter || !app.state.path) return
+  if (!req) return
   saveDraftNow(req)
 }
 
@@ -608,6 +632,9 @@ async function restoreDraftFromBanner(): Promise<void> {
   // 走与 openFile 相同的挂载管线；递增序号使任何在途打开失效，本次重建占住槽位
   const seq = ++openSeq
   hideDraftBanner()
+  // 丢弃恢复前旧编辑器的未落盘快照：用户显式选择了草稿内容，若放行迟到写入，
+  // 恢复前输入的内容会在挂载完成后覆盖刚恢复的草稿键，造成编辑器与草稿不一致
+  draftSaveRequest = null
   await mountDocument({ path: app.state.path, sha: app.state.sha, content: draft }, seq)
   if (seq !== openSeq) return
   // 挂载失败：mountDocument 已复位状态并 toast，这里不得再补写状态
@@ -631,6 +658,8 @@ function discardDraftFromBanner(): void {
     showToast(`丢弃本地草稿失败：${errText(err)}`, 'error')
     return
   }
+  // 丢弃在途快照：刚被用户明确丢弃的草稿，不应被防抖窗口内的迟到写入悄悄复原
+  draftSaveRequest = null
   hideDraftBanner()
   showToast('已丢弃本地草稿，当前显示远端内容', 'success')
 }
@@ -796,12 +825,19 @@ function handleSaveSettings(next: Settings): void {
     showToast(`保存设置失败：${errText(err)}`, 'error')
     return
   }
+  const repoChanged = cleaned.repo !== app.settings.repo
+  const branchChanged = cleaned.branch !== app.settings.branch
   app.settings = cleaned
   app.state.repo = cleaned.repo
   app.state.branch = cleaned.branch
   settingsPanel?.setValues(cleaned)
   settingsPanel?.close()
   showToast('设置已保存', 'success')
+  if (repoChanged || branchChanged) {
+    // M-2：repo/branch 变更后横幅上下文（旧仓文件的草稿键）已失效，收起避免跨仓误恢复；
+    // 草稿本身留在 localStorage，之后重新打开那个文件仍会按需出现横幅
+    hideDraftBanner()
+  }
   void refreshTree()
 }
 
