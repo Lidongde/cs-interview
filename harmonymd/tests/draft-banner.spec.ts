@@ -1,42 +1,12 @@
+import './helpers/stub-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EditorAdapter } from '../src/editor/adapter'
 import { app, flushDraftSave, requestDraftSave, shouldShowDraftBanner } from '../src/main'
 
-// main.ts 的 import 链（vditor/milkdown/@codemirror/view/@vue/runtime-dom）在模块
-// 顶层就访问 document：如 @codemirror/view dist/index.js:14 读 documentElement.style、
-// @vue/runtime-dom 顶层执行 doc.createElement("template")。node 测试环境没有 DOM，
-// 用宽松 Proxy 桩顶住这些模块级求值；readyState 桩成 'loading' 使 main.ts 尾部的
-// bootstrap() 只登记 DOMContentLoaded 监听、永不执行。注意：桩只保证模块可加载、
-// 不模拟行为——本文件只测从 main.ts 导出的纯函数与草稿保存快照流程，
-// localStorage 用 Map 桩、防抖用 fake timers，不依赖任何真实 UI。
-vi.hoisted(() => {
-  const g = globalThis as unknown as { document?: unknown }
-
-  function makeAnything(): any {
-    const target: any = function () {}
-    return new Proxy(target, {
-      get(t: any, prop) {
-        if (prop === 'then') return undefined
-        if (prop === Symbol.toPrimitive) return () => ''
-        if (!(prop in t)) t[prop] = makeAnything()
-        return t[prop]
-      },
-      apply() {
-        return makeAnything()
-      },
-      has() {
-        return true
-      },
-    })
-  }
-
-  if (!g.document) {
-    const doc: any = makeAnything()
-    doc.readyState = 'loading'
-    doc.documentElement = { style: {} }
-    g.document = doc
-  }
-})
+// DOM 桩说明见 tests/helpers/stub-dom.ts：main.ts 的 import 链（vditor/milkdown/
+// @codemirror/view/@vue/runtime-dom）在模块顶层就访问 document，node 测试环境没有
+// DOM；桩只保证模块可加载、不模拟行为——本文件只测从 main.ts 导出的纯函数与
+// 草稿保存快照流程，localStorage 用 Map 桩、防抖用 fake timers，不依赖任何真实 UI。
 
 describe('shouldShowDraftBanner（Task 9 横幅判定）', () => {
   it('draft 为 null（无草稿）→ 不显示', () => {

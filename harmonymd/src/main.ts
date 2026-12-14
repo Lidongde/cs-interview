@@ -4,7 +4,8 @@
  * 结构：#sidebar（仓库 .md 树 + 题目目录）+ #main（工具栏 / 设置面板 / 编辑区）。
  *
  * 与上游模块的接口对齐（全部按源码实际导出使用，未杜撰）：
- * - api/github.ts: githubClient(token) → { listTree(repo, branch), getFileRaw(repo, path, ref) }
+ * - api/github.ts: githubClient(token) → { listTree(repo, branch), getFileRaw(repo, path, ref),
+ *   putFile(repo, path, content, sha, message, branch) → { sha, htmlUrl } }
  * - api/types.ts:  TreeEntry { path, type, size?, sha } / FileDoc { path, sha, content }
  * - state/settings.ts: loadSettings() / saveSettings(s) / Settings
  * - state/drafts.ts: draftKey(repo, branch, path) / saveDraft(k, content) /
@@ -21,8 +22,8 @@
  * - 只有 edit 态下的用户输入才允许把 dirty 置 true（read 态绝不置 dirty）；
  * - 所有失败都要落成用户可见文案（toast / 树区提示），不允许静默失败。
  *
- * 范围：已含题目目录与锚点跳转（T8）、草稿自动保存与恢复横幅（T9）；
- * 不含一键回推（T10）、冲突横幅（T11）。
+ * 范围：已含题目目录与锚点跳转（T8）、草稿自动保存与恢复横幅（T9）、
+ * 一键回推与变更摘要（T10）；不含冲突横幅（T11）。
  */
 
 import { githubClient } from './api/github'
@@ -30,7 +31,7 @@ import type { FileDoc } from './api/types'
 import type { EditorAdapter, EditorMode } from './editor/adapter'
 import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
 import { chosenAdapter } from './editor/pick'
-import { loadSettings, saveSettings } from './state/settings'
+import { buildCommitMessage, loadSettings, saveSettings } from './state/settings'
 import type { Settings } from './state/settings'
 import { clearDraft, draftKey, loadDraft, saveDraft } from './state/drafts'
 import { showToast } from './ui/toast'
@@ -39,6 +40,8 @@ import type { SettingsPanel } from './ui/settings'
 import { pickMarkdownEntries, renderTree } from './ui/tree'
 import { extractTocEntries, jumpToHeading, renderToc } from './ui/toc'
 import { debounce } from './util/debounce'
+import { countLineChanges } from './util/lineDelta'
+import { normalizeEol } from './util/eol'
 
 /** 应用状态（Task 7 钉死字段，不得改名/改形） */
 export interface AppState {
@@ -343,8 +346,9 @@ function showGuide(): void {
   if (!elements) return
   elements.guide.style.display = 'block'
   elements.editor.style.display = 'none'
-  // 回到引导页即无活动文档：草稿横幅不得残留
+  // 回到引导页即无活动文档：草稿横幅不得残留；推送来源快照同样失效
   hideDraftBanner()
+  pushOrigin = null
 }
 
 function hideGuide(): void {
@@ -371,12 +375,13 @@ function updateChrome(): void {
   elements.modeButton.disabled = !app.adapter
   elements.modeButton.textContent = mode === 'read' ? '切换到编辑' : '切换到阅读'
   elements.modeButton.title = `当前模式：${mode === 'read' ? '阅读（只读）' : '编辑'}`
-  // 计划 Step 1 原文：推送按钮「仅 dirty 时可用」，Task 7 只做门控占位，
-  // 真实推送由 Task 10 接入（wireToolbar 里的占位 toast 保留）
-  elements.pushButton.disabled = !app.state.dirty
-  elements.pushButton.title = app.state.dirty
-    ? '存在未保存修改（推送功能由后续任务提供，当前点击仅提示）'
-    : '无未保存修改：编辑内容后此处可用（推送功能由后续任务提供）'
+  // 推送按钮：仅 dirty 时可用（计划 Step 1 门控）；推送进行中强制禁用（防双击）
+  elements.pushButton.disabled = !app.state.dirty || pushInFlight
+  elements.pushButton.title = pushInFlight
+    ? '正在推送…'
+    : app.state.dirty
+      ? '推送修改到仓库'
+      : '无未保存修改：编辑内容后此处可用'
   updateFileStatus()
 }
 
@@ -523,6 +528,8 @@ const DRAFT_SAVE_DEBOUNCE_MS = 800
 export interface DraftSaveRequest {
   key: string
   content: string
+  /** 登记时刻（Date.now()）：推送成功后只清早于推送开始的旧快照（见 handlePushButton） */
+  at: number
 }
 
 /** 最近一次排队的草稿写入请求（防抖任务触发时读取） */
@@ -549,7 +556,7 @@ function buildDraftSaveRequest(): DraftSaveRequest | null {
     showToast(`草稿保存失败：${errText(err)}`, 'error')
     return null
   }
-  return { key, content }
+  return { key, content, at: Date.now() }
 }
 
 const scheduleDraftSave = debounce(() => {
@@ -662,6 +669,134 @@ function discardDraftFromBanner(): void {
   draftSaveRequest = null
   hideDraftBanner()
   showToast('已丢弃本地草稿，当前显示远端内容', 'success')
+}
+
+/* ---------------- 一键回推与变更摘要（Task 10） ---------------- */
+
+/** 推送来源身份 */
+export interface PushOrigin {
+  repo: string
+  branch: string
+}
+
+/**
+ * 文档来源快照：mountDocument 成功时记录当前文档来自哪个 repo@branch。
+ * 推送前与 live state 比对：设置在打开文件之后被改过（跨仓/跨分支）则拒绝推送，
+ * 防止把 A 仓文件的内容经 B 仓凭据推到 B 仓（T9 评审 M-2 的落地）。
+ */
+let pushOrigin: PushOrigin | null = null
+
+/**
+ * 跨仓推送判定（纯函数，供 node 单测）。
+ *
+ * 返回 null = 允许推送；返回字符串 = 拒绝原因（用户可见文案）。
+ * 来源快照为 null（无成功挂载记录）同样拒绝：宁可多一次重新打开文件，
+ * 不可把内容推到未经确认的仓库分支。
+ */
+export function checkPushOrigin(origin: PushOrigin | null, live: PushOrigin): string | null {
+  if (!origin) return '无法确认文件来源，请重新打开文件后再推送'
+  if (origin.repo !== live.repo || origin.branch !== live.branch) {
+    return `文件来自 ${origin.repo}@${origin.branch}，当前设置已改为 ${live.repo}@${live.branch}，请重新打开文件后再推送`
+  }
+  return null
+}
+
+/** 推送成功 toast 文案（纯函数，供单测）：「已推送：+A −B 行」 */
+export function formatPushSummary(changes: { added: number; removed: number }): string {
+  return `已推送：+${changes.added} −${changes.removed} 行`
+}
+
+/** 推送进行中标志：与 updateChrome 的按钮禁用联动（防双击） */
+let pushInFlight = false
+
+/**
+ * 推送当前文件到远端。
+ *
+ * 竞态方案（在途判定兜底）：repo/branch/path/sha/loadedContent/content 全部在
+ * 点击瞬间捕获为常量；await 返回后比对 state 是否仍是「同一文件、同一基线 sha」，
+ * 不一致（推送期间切换了文件或改了设置）则只报推送结果、不动本地状态。
+ * 草稿快照按登记时刻（at）清理：只丢早于推送开始的旧快照，防止复活过期草稿。
+ * putFile 网络流不做自动化测试（mock fetch 成本高），靠人工验收清单覆盖。
+ */
+async function handlePushButton(): Promise<void> {
+  if (pushInFlight) return
+  const { repo, branch, path, sha, loadedContent, dirty } = app.state
+  const adapter = app.adapter
+  if (!adapter || !path) {
+    showToast('尚未打开文件，无法推送', 'error')
+    return
+  }
+  if (!dirty) return // 按钮本就 disabled；防御性兜底（非失败，无需 toast）
+  // 跨仓推送防护：文件来源与当前设置不一致 → 拒绝（文案由 checkPushOrigin 生成）
+  const mismatch = checkPushOrigin(pushOrigin, { repo, branch })
+  if (mismatch) {
+    showToast(mismatch, 'error')
+    return
+  }
+  if (!app.settings.token) {
+    showToast('尚未配置 token，无法推送', 'error')
+    return
+  }
+  let content: string
+  try {
+    content = adapter.getMarkdown()
+  } catch (err) {
+    showToast(`读取编辑内容失败：${errText(err)}`, 'error')
+    return
+  }
+  const message = buildCommitMessage(app.settings.commitTemplate, path)
+  const pushStartedAt = Date.now()
+  pushInFlight = true
+  updateChrome() // 立即禁用按钮（防双击）
+  try {
+    const result = await githubClient(app.settings.token).putFile(
+      repo,
+      path,
+      content,
+      sha,
+      message,
+      branch,
+    )
+    // 只清早于推送开始的在途草稿快照：其内容先于本次推送捕获，放行会在
+    // clearDraft 之后把旧内容写回草稿（复活过期草稿）；推送开始后的新输入
+    // （at 更大）是真实的未推送增量，必须保留
+    if (draftSaveRequest && draftSaveRequest.at <= pushStartedAt) {
+      draftSaveRequest = null
+    }
+    const changes = countLineChanges(normalizeEol(loadedContent), normalizeEol(content))
+    const stillSameDoc =
+      app.state.repo === repo &&
+      app.state.branch === branch &&
+      app.state.path === path &&
+      app.state.sha === sha
+    // 计划钉死顺序：toast 摘要 → clearDraft → 状态落位（dirty=false、loadedContent/sha）
+    showToast(
+      stillSameDoc
+        ? formatPushSummary(changes)
+        : `${formatPushSummary(changes)}（文件已在推送期间切换，本地状态未更新）`,
+      'success',
+    )
+    try {
+      clearDraft(draftKey(repo, branch, path))
+    } catch (err) {
+      // 清草稿失败不回滚推送（内容已上远端）；提示用户，状态照常落位
+      showToast(`推送成功，但清理本地草稿失败：${errText(err)}`, 'error')
+    }
+    if (!stillSameDoc) return
+    app.state.sha = result.sha
+    app.state.loadedContent = content
+    app.state.dirty = false
+    updateChrome()
+    // result.htmlUrl 本轮不消费（计划：toast 不加链接）；后续任务可作「在 GitHub 查看」入口
+  } catch (err) {
+    // 409/422 会以 ConflictError 形态进入这里（api/github.ts toError）：T10 只展示
+    // 错误原文，冲突恢复流程（备份远端 + 新 sha 覆盖 + 横幅）见 Task 11。
+    // 失败保留草稿、保持 dirty：不回滚任何状态（finally 恢复按钮可用性）
+    showToast(`推送失败：${errText(err)}`, 'error')
+  } finally {
+    pushInFlight = false
+    updateChrome()
+  }
 }
 
 let treeSeq = 0
@@ -779,6 +914,8 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
     app.state.sha = ''
     app.state.loadedContent = ''
     app.state.dirty = false
+    // 挂载失败 = 无活动文档：推送来源快照一并失效
+    pushOrigin = null
     resetToc('编辑器挂载失败，未生成目录。')
     hideDraftBanner()
     showToast(`编辑器挂载失败：${errText(err)}`, 'error')
@@ -800,6 +937,10 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   app.state.sha = doc.sha
   app.state.loadedContent = doc.content
   app.state.dirty = false
+  // Task 10：快照文档来源 repo@branch（跨仓推送防护，T9 评审 M-2 落地）。
+  // 「继续草稿」恢复走同一条 mountDocument 管线，此处同样成立
+  //（横幅上下文在设置变更时已收起，恢复时的 state 即草稿所属仓分支）
+  pushOrigin = { repo: app.state.repo, branch: app.state.branch }
   hideGuide()
   updateChrome()
   // Task 8：目录用打开时取到的 doc.content 生成（与编辑器渲染的是同一份内容）
@@ -848,10 +989,8 @@ function wireToolbar(): void {
     setMode(app.state.mode === 'read' ? 'edit' : 'read')
   })
   elements.pushButton.addEventListener('click', () => {
-    // Task 10 接线点（计划 T9 Step 1 第 3 条）：推送（putFile）成功后必须
-    // clearDraft(draftKey(repo, branch, path)) 清掉本文件草稿，再置 dirty=false、
-    // 更新 loadedContent/sha。本任务只预留接线点，不实现推送本身。
-    showToast('推送功能尚未实现（后续任务提供）', 'info')
+    // Task 10：一键回推（成功路径内完成 toast 摘要 → clearDraft → 状态落位）
+    void handlePushButton()
   })
 }
 
