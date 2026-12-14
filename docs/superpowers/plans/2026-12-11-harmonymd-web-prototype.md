@@ -263,6 +263,24 @@ export function createVditorAdapter(): EditorAdapter
 - [ ] **Step 4: 结论（含差异样例截图/文本）贴入本任务执行记录，写入 pick.ts**
 - [ ] **Step 5: Commit** `git commit -m "chore(harmonymd): 探针结论落地 pick.ts"`
 
+> **执行记录（2026-12-14，人工 gate 由 CDP 自动化探针替代，用户授权 agent-browser 驱动）**
+> 样本与判定矩阵见 `.superpowers/sdd/2026-12-11-harmonymd-web-prototype/t6-retest-report.md`：
+> - Milkdown：折叠① ❌（details 恒字面文本）、diff=0③ ❌、公式④ ❌（ZK 13/13 被改写）→ 出局
+> - Vditor(ir)：合规完整块 折叠① ✅、diff=0③ ✅（908 码元逐位一致）、公式④ ✅（13/13 逐字）；
+>   真实管线悬空 details 为空壳（147/147 无正文，源内容问题）；表格重排两库共有（「未编辑不回写」规避）
+> - 混合结果既非「双满足默认 Milkdown」也非「双出局」→ 用户拍板（2026-12-14）：**chosenAdapter='vditor'**；
+>   悬空 details 走管道改造（下方 Task 6b），**Task 5b 降级方案不触发**。
+
+### Task 6b: 内容管道 details 块完整化（追加 2026-12-14，用户拍板「不放弃折叠，后续只调 md 内容」）
+
+**Files:** nowcoder_data 管道生成器模板 + 存量 output/*.md 一次性迁移脚本（详见 `t7b-probe.md` 方案 B）
+
+**背景:** nowcoder_data/output/*.md 的 details 区为悬空碎片（`<details>` 行/空行/正文/空行/`</details>` 行），CommonMark html block 止于空行 → details 永非完整元素 → Vditor ir 渲为空壳。方案 B：details 块完整化（块内禁空行、换行用 `<br>`），改造后 Vditor ir 原生渲染可折叠块且 html block 原样往返 diff=0 天然成立（compliant-details.md 已实证该形态）。
+
+- [ ] 生成器模板修改（新产物合规）
+- [ ] 存量迁移脚本 + 抽查（RAG.md / ZooKeeper.md 折叠恢复、公式逐字不破坏）
+- 注：属内容管道侧，与 harmonymd 原型解耦；执行时点由用户定（可后置到 T12 后）
+
 ### Task 7: 应用壳——布局/设置面板/仓库树/打开文件/双态切换
 
 **Files:**

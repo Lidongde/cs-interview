@@ -1,2 +1,6 @@
 __pycache__/
 *.py[cod]
+
+# DSH/探针运行期临时产物（非仓库内容；.probe-tmp 目录 ACL 损坏会污染 git status 扫描）
+.acl-reports/
+harmonymd/.probe-tmp/
