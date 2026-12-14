@@ -26,14 +26,14 @@
  * 一键回推与变更摘要（T10）；不含冲突横幅（T11）。
  */
 
-import { githubClient } from './api/github'
-import type { FileDoc } from './api/types'
+import { githubClient, ConflictError } from './api/github'
+import type { CommitResult, FileDoc } from './api/types'
 import type { EditorAdapter, EditorMode } from './editor/adapter'
 import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
 import { chosenAdapter } from './editor/pick'
 import { buildCommitMessage, loadSettings, saveSettings } from './state/settings'
 import type { Settings } from './state/settings'
-import { clearDraft, draftKey, loadDraft, saveDraft } from './state/drafts'
+import { clearDraft, draftKey, loadDraft, saveBackup, saveDraft } from './state/drafts'
 import { showToast } from './ui/toast'
 import { createSettingsPanel } from './ui/settings'
 import type { SettingsPanel } from './ui/settings'
@@ -190,6 +190,8 @@ interface Elements {
   tocMeta: HTMLElement
   draftBanner: HTMLElement
   draftBannerMessage: HTMLElement
+  conflictBanner: HTMLElement
+  conflictBannerMessage: HTMLElement
   editor: HTMLElement
   guide: HTMLElement
   fileStatus: HTMLElement
@@ -287,6 +289,28 @@ function createDraftBanner(): {
   return { root, message, keepBtn, remoteBtn }
 }
 
+/**
+ * 创建主区顶部的冲突处理结果横幅（Task 11）：信息型（无恢复动作），
+ * 复用草稿横幅的布局样式，独占一行、可同时与草稿横幅并存。
+ */
+function createConflictBanner(): { root: HTMLElement; message: HTMLElement; closeBtn: HTMLButtonElement } {
+  const root = document.createElement('div')
+  root.className = 'harmonymd-draft-banner'
+  root.setAttribute('aria-label', '冲突处理结果提示')
+
+  const message = document.createElement('span')
+  message.className = 'harmonymd-draft-banner-text'
+
+  const closeBtn = document.createElement('button')
+  closeBtn.type = 'button'
+  closeBtn.className = 'harmonymd-btn'
+  closeBtn.textContent = '知道了'
+
+  root.appendChild(message)
+  root.appendChild(closeBtn)
+  return { root, message, closeBtn }
+}
+
 function buildDom(): void {
   // 静态骨架在 index.html 里（首屏无闪烁、dev server 直接返回可核对结构）；
   // 这里只做三件事：注入样式、确认骨架元素齐备并取引用、拼装动态的目录区。
@@ -311,6 +335,12 @@ function buildDom(): void {
   })
   banner.remoteBtn.addEventListener('click', discardDraftFromBanner)
 
+  // 冲突横幅（Task 11）：在草稿横幅之上（冲突结果比待决草稿更抢视线），独占一行；
+  // 关闭按钮只在这里注册一次
+  const conflictBanner = createConflictBanner()
+  main.insertBefore(conflictBanner.root, banner.root)
+  conflictBanner.closeBtn.addEventListener('click', hideConflictBanner)
+
   elements = {
     root: requireElement<HTMLElement>('harmonymd-root'),
     sidebar,
@@ -322,6 +352,8 @@ function buildDom(): void {
     tocMeta: toc.meta,
     draftBanner: banner.root,
     draftBannerMessage: banner.message,
+    conflictBanner: conflictBanner.root,
+    conflictBannerMessage: conflictBanner.message,
     editor: requireElement<HTMLElement>('harmonymd-editor'),
     guide: requireElement<HTMLElement>('harmonymd-guide'),
     fileStatus: requireElement<HTMLElement>('harmonymd-file-status'),
@@ -346,8 +378,9 @@ function showGuide(): void {
   if (!elements) return
   elements.guide.style.display = 'block'
   elements.editor.style.display = 'none'
-  // 回到引导页即无活动文档：草稿横幅不得残留；推送来源快照同样失效
+  // 回到引导页即无活动文档：草稿/冲突横幅不得残留；推送来源快照同样失效
   hideDraftBanner()
+  hideConflictBanner()
   pushOrigin = null
 }
 
@@ -620,6 +653,18 @@ function hideDraftBanner(): void {
   elements.draftBanner.classList.remove('harmonymd-visible')
 }
 
+function showConflictBanner(text: string): void {
+  if (!elements) return
+  elements.conflictBannerMessage.textContent = text
+  elements.conflictBanner.classList.add('harmonymd-visible')
+}
+
+function hideConflictBanner(): void {
+  if (!elements) return
+  elements.conflictBannerMessage.textContent = ''
+  elements.conflictBanner.classList.remove('harmonymd-visible')
+}
+
 /** 「继续草稿」：用草稿内容重建编辑器（复用 mountDocument 管线），恢复后 dirty=true */
 async function restoreDraftFromBanner(): Promise<void> {
   const ctx = draftBannerContext
@@ -881,14 +926,117 @@ async function handlePushButton(): Promise<void> {
     updateChrome()
     // result.htmlUrl 本轮不消费（计划：toast 不加链接）；后续任务可作「在 GitHub 查看」入口
   } catch (err) {
-    // 409/422 会以 ConflictError 形态进入这里（api/github.ts toError）：T10 只展示
-    // 错误原文，冲突恢复流程（备份远端 + 新 sha 覆盖 + 横幅）见 Task 11。
-    // 失败保留草稿、保持 dirty：不回滚任何状态（finally 恢复按钮可用性）
-    showToast(`推送失败：${errText(err)}`, 'error')
+    if (err instanceof ConflictError) {
+      // 冲突兜底（Task 11）：备份远端 + 带新 sha 覆盖 + 横幅。handleConflict
+      // 内部各步自带守卫与失败文案；这里再包一层兜住编排自身的意外抛错，
+      // 不允许变成 unhandled rejection。失败路径保留草稿、保持 dirty。
+      try {
+        await handleConflict({ repo, branch, path, sha, localContent: content, message, seqAtPush })
+      } catch (fallbackErr) {
+        showToast(`冲突处理失败：${errText(fallbackErr)}`, 'error')
+      }
+    } else {
+      // 失败保留草稿、保持 dirty：不回滚任何状态（finally 恢复按钮可用性）
+      showToast(`推送失败：${errText(err)}`, 'error')
+    }
   } finally {
     pushInFlight = false
     updateChrome()
   }
+}
+
+/** 冲突兜底上下文：handlePushButton catch 命中 ConflictError 时用点击时捕获的快照调用 */
+export interface ConflictContext {
+  repo: string
+  branch: string
+  path: string
+  /** 推送捕获的基线 sha（同文档判定，语义同 handlePushButton） */
+  sha: string
+  /** 推送捕获的本地内容（覆盖流的「本地获胜」内容） */
+  localContent: string
+  /** 推送用的 commit message（覆盖流复用同一条） */
+  message: string
+  /** 推送开始时的 openSeq（同文档判定，语义同 handlePushButton） */
+  seqAtPush: number
+}
+
+/** 冲突横幅文案（纯函数，供单测）：含「已覆盖」「备份」与备份时间 */
+export function formatConflictBanner(ts: string): string {
+  return `远端有新改动：你的内容已覆盖远端，远端原内容已备份（${ts}），可在浏览器 localStorage 的 harmonymd:backup/ 键下找回`
+}
+
+/**
+ * 冲突兜底（Task 11，spec §5.3 顺序）：推送撞 ConflictError 后——
+ * ① getFileRaw 读远端新内容与新 sha → ② saveBackup 先备份（必须先于覆盖 PUT：
+ *   之后任何一步失败，远端旧版本都已保全在 localStorage）→ ③ 同文档守卫
+ *   （备份已保全，但「本地覆盖远端」必须仍在同一文档上下文，切换/恢复竞争则
+ *   放弃覆盖）→ ④ putFile 带远端新 sha 覆盖为本地内容（本地获胜）→
+ * ⑤ 成功：横幅 + 落位（sameDoc/增量/syncSha 守卫语义与 fd98bf9 完全一致）。
+ * 各步失败都落 toast、保持 dirty 与草稿，备份已存的事实写进文案。
+ */
+export async function handleConflict(ctx: ConflictContext): Promise<void> {
+  const client = githubClient(app.settings.token ?? '')
+  // ① 读远端现状；失败则什么都没动过（无备份、无覆盖），直接报错收场
+  let remote: FileDoc
+  try {
+    remote = await client.getFileRaw(ctx.repo, ctx.path, ctx.branch)
+  } catch (err) {
+    showToast(`冲突处理失败（读取远端失败，未做任何覆盖）：${errText(err)}`, 'error')
+    return
+  }
+  // ② 先备份远端内容（先于第二次 PUT）
+  const ts = new Date().toISOString()
+  try {
+    saveBackup(ctx.repo, ctx.branch, ctx.path, remote.content, ts)
+  } catch (err) {
+    showToast(`冲突处理中止：备份远端内容失败（${errText(err)}），为保数据安全未执行覆盖`, 'error')
+    return
+  }
+  // ③ 守卫：备份已保全，但覆盖动作必须在同一文档上下文（openSeq 兜住
+  //   「继续草稿」恢复这类同 sha 重建，五元组语义同 handlePushButton）
+  const stillSame =
+    openSeq === ctx.seqAtPush &&
+    app.state.repo === ctx.repo &&
+    app.state.branch === ctx.branch &&
+    app.state.path === ctx.path &&
+    app.state.sha === ctx.sha
+  if (!stillSame) {
+    showToast(`推送冲突：远端已被修改；文件已在处理期间切换，远端内容已备份（${ts}），未执行覆盖`, 'error')
+    return
+  }
+  // ④ 带远端新 sha 覆盖为本地内容（本地获胜，复用同一条 commit message）
+  let result: CommitResult
+  try {
+    result = await client.putFile(ctx.repo, ctx.path, ctx.localContent, remote.sha, ctx.message, ctx.branch)
+  } catch (err) {
+    showToast(`冲突覆盖失败：${errText(err)}；远端原内容已备份（${ts}），本地草稿保留`, 'error')
+    return
+  }
+  // ⑤ 成功：横幅（含备份时间，用户可见反馈的钉死出口）+ 落位
+  showConflictBanner(formatConflictBanner(ts))
+  let liveContent: string | null = null
+  try {
+    liveContent = app.adapter ? app.adapter.getMarkdown() : null
+  } catch {
+    liveContent = null
+  }
+  const landing = decidePushLanding(true, liveContent, ctx.localContent)
+  if (landing.clearDraft) {
+    try {
+      clearDraft(draftKey(ctx.repo, ctx.branch, ctx.path))
+      // 草稿已清：草稿横幅若还挂着就是过期信息，主动收起
+      hideDraftBanner()
+    } catch (err) {
+      showToast(`冲突覆盖成功，但清理本地草稿失败：${errText(err)}`, 'error')
+    }
+  }
+  if (landing.syncSha) {
+    app.state.sha = result.sha
+  }
+  if (!landing.updateLocalState) return
+  app.state.loadedContent = ctx.localContent
+  app.state.dirty = false
+  updateChrome()
 }
 
 let treeSeq = 0
@@ -946,6 +1094,8 @@ async function openFile(path: string): Promise<void> {
   resetToc('正在加载文档…')
   // Task 9：切文件即收起旧横幅；旧文件若有未落盘的草稿先写（防抖窗口 <800ms 的改动不丢）
   hideDraftBanner()
+  // Task 11：旧文件的冲突处理结果对新文件同样是过期信息
+  hideConflictBanner()
   flushDraftSave()
   try {
     const doc = await githubClient(token).getFileRaw(repo, path, branch)
@@ -1010,6 +1160,7 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
     pushOrigin = null
     resetToc('编辑器挂载失败，未生成目录。')
     hideDraftBanner()
+    hideConflictBanner()
     showToast(`编辑器挂载失败：${errText(err)}`, 'error')
     updateChrome()
     return
@@ -1070,6 +1221,7 @@ function handleSaveSettings(next: Settings): void {
     // M-2：repo/branch 变更后横幅上下文（旧仓文件的草稿键）已失效，收起避免跨仓误恢复；
     // 草稿本身留在 localStorage，之后重新打开那个文件仍会按需出现横幅
     hideDraftBanner()
+    hideConflictBanner()
   }
   void refreshTree()
 }
