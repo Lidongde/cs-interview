@@ -22,6 +22,12 @@
  * round-trip 保真度由 Task 6 探针验证后再决定是否加交互增强。
  */
 
+// 结构样式必须显式引入：frame.css 仅 30 行 CSS 变量（调色/字体），不含任何结构
+// 规则；列表项 display:flex 等结构规则在 common/style.css（内部 @import
+// list-item.css 等；exports "./theme/common/*" → lib/theme/common/*，已核对
+// package.json:104）。缺失时列表渲染出双序号（T6 诊断 ①：库主题分层设计，
+// frame 预设假定调用方同时引入 common）。
+import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import { Crepe } from '@milkdown/crepe'
 import { insert } from '@milkdown/kit/utils'

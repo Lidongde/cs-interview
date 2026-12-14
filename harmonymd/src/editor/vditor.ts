@@ -35,7 +35,14 @@ function ensureReadLockStyle(): void {
   if (readLockStyleInjected) return
   readLockStyleInjected = true
   const style = document.createElement('style')
-  style.textContent = `.${READONLY_CLASS} .vditor-task input[type="checkbox"] { pointer-events: none; }`
+  style.textContent = [
+    `.${READONLY_CLASS} .vditor-task input[type="checkbox"] { pointer-events: none; }`,
+    // 覆盖 vditor 禁用态灰层：vditor/dist/index.css:1803-1806 对
+    // .vditor-ir pre.vditor-reset[contenteditable="false"] 打 opacity:.3 +
+    // cursor:not-allowed，read 态整片发灰。此处加 READONLY_CLASS 前缀后
+    // specificity (0,4,1) > 库规则 (0,3,1)，read 态保持正常亮度。
+    `.${READONLY_CLASS} .vditor-ir pre.vditor-reset[contenteditable="false"] { opacity: 1; cursor: auto; }`,
+  ].join('\n')
   document.head.appendChild(style)
 }
 
