@@ -7,6 +7,8 @@
  * - api/github.ts: githubClient(token) → { listTree(repo, branch), getFileRaw(repo, path, ref) }
  * - api/types.ts:  TreeEntry { path, type, size?, sha } / FileDoc { path, sha, content }
  * - state/settings.ts: loadSettings() / saveSettings(s) / Settings
+ * - state/drafts.ts: draftKey(repo, branch, path) / saveDraft(k, content) /
+ *   loadDraft(k) → string | null（null=无草稿）/ clearDraft(k)
  * - editor/adapter.ts: EditorAdapter { mount(container, markdown), getMarkdown, setMode,
  *   onChange, insertAtCursor, destroy } / EditorMode = 'read' | 'edit'
  * - editor/pick.ts: chosenAdapter（Task 6 复测定案为 'vditor'）
@@ -19,8 +21,8 @@
  * - 只有 edit 态下的用户输入才允许把 dirty 置 true（read 态绝不置 dirty）；
  * - 所有失败都要落成用户可见文案（toast / 树区提示），不允许静默失败。
  *
- * 范围：已含题目目录与锚点跳转（T8）；不含草稿自动保存（T9）、
- * 一键回推（T10）、冲突横幅（T11）。
+ * 范围：已含题目目录与锚点跳转（T8）、草稿自动保存与恢复横幅（T9）；
+ * 不含一键回推（T10）、冲突横幅（T11）。
  */
 
 import { githubClient } from './api/github'
@@ -30,6 +32,7 @@ import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
 import { chosenAdapter } from './editor/pick'
 import { loadSettings, saveSettings } from './state/settings'
 import type { Settings } from './state/settings'
+import { clearDraft, draftKey, loadDraft, saveDraft } from './state/drafts'
 import { showToast } from './ui/toast'
 import { createSettingsPanel } from './ui/settings'
 import type { SettingsPanel } from './ui/settings'
@@ -113,6 +116,9 @@ function errText(err: unknown): string {
 const APP_CSS = `
 .harmonymd-root { display: flex; flex-direction: column; height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2937; }
 .harmonymd-banner { padding: 6px 14px; background: #fff7e6; border-bottom: 1px solid #f5e0b3; color: #8a5a00; font-size: 12.5px; }
+.harmonymd-draft-banner { display: none; align-items: center; gap: 8px; padding: 8px 12px; background: #fff7e6; border-bottom: 1px solid #f5e0b3; color: #8a5a00; font-size: 12.5px; flex-wrap: wrap; }
+.harmonymd-draft-banner.harmonymd-visible { display: flex; }
+.harmonymd-draft-banner-text { flex: 1 1 auto; min-width: 220px; line-height: 1.6; }
 .harmonymd-layout { display: flex; flex: 1; min-height: 0; }
 .harmonymd-sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid #e5e7eb; min-height: 0; }
 .harmonymd-sidebar-head { padding: 10px 12px; border-bottom: 1px solid #f0f1f3; }
@@ -179,6 +185,8 @@ interface Elements {
   toc: HTMLElement
   tocMessage: HTMLElement
   tocMeta: HTMLElement
+  draftBanner: HTMLElement
+  draftBannerMessage: HTMLElement
   editor: HTMLElement
   guide: HTMLElement
   fileStatus: HTMLElement
@@ -241,6 +249,41 @@ function createTocSection(): {
   return { section, list, message, meta }
 }
 
+/**
+ * 创建主区顶部的「检测到未推送草稿」横幅（Task 9）。
+ *
+ * 普通 DOM（跟随 ui/settings.ts 的纯 DOM 风格），不用弹窗；
+ * 默认隐藏（.harmonymd-visible 控制显隐），按钮监听由 buildDom 注册一次。
+ */
+function createDraftBanner(): {
+  root: HTMLElement
+  message: HTMLElement
+  keepBtn: HTMLButtonElement
+  remoteBtn: HTMLButtonElement
+} {
+  const root = document.createElement('div')
+  root.className = 'harmonymd-draft-banner'
+  root.setAttribute('aria-label', '未推送草稿提示')
+
+  const message = document.createElement('span')
+  message.className = 'harmonymd-draft-banner-text'
+
+  const keepBtn = document.createElement('button')
+  keepBtn.type = 'button'
+  keepBtn.className = 'harmonymd-btn harmonymd-btn-primary'
+  keepBtn.textContent = '继续草稿'
+
+  const remoteBtn = document.createElement('button')
+  remoteBtn.type = 'button'
+  remoteBtn.className = 'harmonymd-btn'
+  remoteBtn.textContent = '用远端'
+
+  root.appendChild(message)
+  root.appendChild(keepBtn)
+  root.appendChild(remoteBtn)
+  return { root, message, keepBtn, remoteBtn }
+}
+
 function buildDom(): void {
   // 静态骨架在 index.html 里（首屏无闪烁、dev server 直接返回可核对结构）；
   // 这里只做三件事：注入样式、确认骨架元素齐备并取引用、拼装动态的目录区。
@@ -255,6 +298,16 @@ function buildDom(): void {
   const toc = createTocSection()
   sidebar.appendChild(toc.section)
 
+  // 草稿横幅（Task 9）：主区顶部（工具栏上方）。按钮监听只在这里注册一次，
+  // 之后显示/隐藏只改文案与 class，不重复绑定
+  const main = requireElement<HTMLElement>('harmonymd-main')
+  const banner = createDraftBanner()
+  main.insertBefore(banner.root, main.firstChild)
+  banner.keepBtn.addEventListener('click', () => {
+    void restoreDraftFromBanner()
+  })
+  banner.remoteBtn.addEventListener('click', discardDraftFromBanner)
+
   elements = {
     root: requireElement<HTMLElement>('harmonymd-root'),
     sidebar,
@@ -264,6 +317,8 @@ function buildDom(): void {
     toc: toc.list,
     tocMessage: toc.message,
     tocMeta: toc.meta,
+    draftBanner: banner.root,
+    draftBannerMessage: banner.message,
     editor: requireElement<HTMLElement>('harmonymd-editor'),
     guide: requireElement<HTMLElement>('harmonymd-guide'),
     fileStatus: requireElement<HTMLElement>('harmonymd-file-status'),
@@ -288,6 +343,8 @@ function showGuide(): void {
   if (!elements) return
   elements.guide.style.display = 'block'
   elements.editor.style.display = 'none'
+  // 回到引导页即无活动文档：草稿横幅不得残留
+  hideDraftBanner()
 }
 
 function hideGuide(): void {
@@ -424,6 +481,158 @@ function handleEditorChange(): void {
   }
   // Task 8：edit 态下用户可能新增/修改标题 → 防抖刷新目录
   requestTocRefresh()
+  // Task 9：edit 态输入 → 防抖 800ms 写草稿（与目录刷新同一防抖约定；
+  // 共用 handleEditorChange 这一个 onChange 入口，不新增监听）
+  requestDraftSave()
+}
+
+/* ---------------- 草稿自动保存与恢复横幅（Task 9） ---------------- */
+
+/**
+ * 「检测到未推送草稿」横幅显示判定（纯函数，供 node 单测）。
+ *
+ * 仅当草稿存在、非空且与远端内容不同时返回 true：
+ * - draft === null：该文件没有草稿；
+ * - draft === ''：空草稿视同没有草稿（localStorage 里没有有意义的内容）；
+ * - draft === loadedContent：草稿与远端一致，无需打扰用户。
+ */
+export function shouldShowDraftBanner(
+  draft: string | null,
+  loadedContent: string,
+): draft is string {
+  return draft !== null && draft !== '' && draft !== loadedContent
+}
+
+/**
+ * 横幅当前指向的草稿上下文；null = 横幅未显示。
+ * 恢复/丢弃都以展示时的快照为准（key + 当时远端内容），不依赖点击瞬间的
+ * state，避免展示到点击之间状态被其他流程改写导致语义漂移。
+ */
+let draftBannerContext: { key: string; remoteContent: string } | null = null
+
+/** 草稿保存防抖时长（与目录刷新同一约定：800ms，见 util/debounce.ts） */
+const DRAFT_SAVE_DEBOUNCE_MS = 800
+
+/** 最近一次排队的草稿写入请求（防抖任务触发时读取；adapter 实例即文件身份） */
+let draftSaveRequest: { adapter: EditorAdapter } | null = null
+
+function saveDraftNow(req: { adapter: EditorAdapter }): void {
+  if (!app.state.path) return
+  try {
+    saveDraft(
+      draftKey(app.state.repo, app.state.branch, app.state.path),
+      req.adapter.getMarkdown(),
+    )
+  } catch (err) {
+    // localStorage 可能抛 QuotaExceededError 等：落 toast，不静默（红线）
+    showToast(`草稿保存失败：${errText(err)}`, 'error')
+  }
+}
+
+const scheduleDraftSave = debounce(() => {
+  const req = draftSaveRequest
+  draftSaveRequest = null
+  // 适配器实例已换（重新挂载了别的文件）→ 丢弃，避免把旧文件内容写进新文件的草稿键
+  if (!req || req.adapter !== app.adapter || !app.state.path) return
+  saveDraftNow(req)
+}, DRAFT_SAVE_DEBOUNCE_MS)
+
+/** 由 handleEditorChange（edit 态门控内）调用：登记写入请求并排防抖任务 */
+function requestDraftSave(): void {
+  if (!app.adapter) return
+  draftSaveRequest = { adapter: app.adapter }
+  scheduleDraftSave()
+}
+
+/** 打开新文件前调用：把当前文件尚未落盘的草稿立即写入，避免防抖窗口内的编辑丢失 */
+function flushDraftSave(): void {
+  const req = draftSaveRequest
+  draftSaveRequest = null
+  if (!req || req.adapter !== app.adapter || !app.state.path) return
+  saveDraftNow(req)
+}
+
+function currentDraftKey(): string | null {
+  const { repo, branch, path } = app.state
+  if (!repo || !path) return null
+  return draftKey(repo, branch, path)
+}
+
+/** 打开文件成功后检查本地草稿：与远端内容不同才显示横幅。读 localStorage 失败 → toast，不静默 */
+function showDraftBannerIfAny(loadedContent: string): void {
+  hideDraftBanner()
+  const key = currentDraftKey()
+  if (!key) return
+  let draft: string | null = null
+  try {
+    draft = loadDraft(key)
+  } catch (err) {
+    showToast(`读取本地草稿失败：${errText(err)}`, 'error')
+    return
+  }
+  if (!shouldShowDraftBanner(draft, loadedContent)) return
+  showDraftBanner(key, loadedContent)
+}
+
+function showDraftBanner(key: string, remoteContent: string): void {
+  if (!elements) return
+  draftBannerContext = { key, remoteContent }
+  elements.draftBannerMessage.textContent =
+    '检测到未推送草稿：本地保存的内容与远端不同。点「继续草稿」恢复编辑，点「用远端」丢弃本地草稿。'
+  elements.draftBanner.classList.add('harmonymd-visible')
+}
+
+function hideDraftBanner(): void {
+  draftBannerContext = null
+  if (!elements) return
+  elements.draftBannerMessage.textContent = ''
+  elements.draftBanner.classList.remove('harmonymd-visible')
+}
+
+/** 「继续草稿」：用草稿内容重建编辑器（复用 mountDocument 管线），恢复后 dirty=true */
+async function restoreDraftFromBanner(): Promise<void> {
+  const ctx = draftBannerContext
+  if (!ctx || !app.state.path) return
+  let draft: string | null = null
+  try {
+    draft = loadDraft(ctx.key)
+  } catch (err) {
+    showToast(`读取本地草稿失败：${errText(err)}`, 'error')
+    return
+  }
+  if (!shouldShowDraftBanner(draft, ctx.remoteContent)) {
+    // 草稿已被清空或已与远端一致：横幅失去意义，收起即可
+    hideDraftBanner()
+    return
+  }
+  // 走与 openFile 相同的挂载管线；递增序号使任何在途打开失效，本次重建占住槽位
+  const seq = ++openSeq
+  hideDraftBanner()
+  await mountDocument({ path: app.state.path, sha: app.state.sha, content: draft }, seq)
+  if (seq !== openSeq) return
+  // 挂载失败：mountDocument 已复位状态并 toast，这里不得再补写状态
+  if (!app.adapter || !app.state.path) return
+  // mountDocument 把 doc.content（=草稿）记成了 loadedContent；拨回远端内容，
+  // 并置 dirty=true（草稿≠远端 → 推送按钮按既有 dirty 门控变为可用）
+  app.state.loadedContent = ctx.remoteContent
+  app.state.dirty = true
+  updateChrome()
+  // 目录已在 mountDocument 内按草稿内容渲染（renderTocFor(doc.content)），无需重复
+}
+
+/** 「用远端」：清掉本地草稿、保持远端内容、横幅消失 */
+function discardDraftFromBanner(): void {
+  const ctx = draftBannerContext
+  if (!ctx) return
+  try {
+    clearDraft(ctx.key)
+  } catch (err) {
+    // 清理失败时保留横幅：用户仍可点「继续草稿」取回内容
+    showToast(`丢弃本地草稿失败：${errText(err)}`, 'error')
+    return
+  }
+  hideDraftBanner()
+  showToast('已丢弃本地草稿，当前显示远端内容', 'success')
 }
 
 let treeSeq = 0
@@ -479,6 +688,9 @@ async function openFile(path: string): Promise<void> {
   if (elements) elements.fileStatus.textContent = `正在加载 ${path} …`
   // 切换文件时先清空旧目录，再渲染新目录
   resetToc('正在加载文档…')
+  // Task 9：切文件即收起旧横幅；旧文件若有未落盘的草稿先写（防抖窗口 <800ms 的改动不丢）
+  hideDraftBanner()
+  flushDraftSave()
   try {
     const doc = await githubClient(token).getFileRaw(repo, path, branch)
     if (seq !== openSeq) return
@@ -539,6 +751,7 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
     app.state.loadedContent = ''
     app.state.dirty = false
     resetToc('编辑器挂载失败，未生成目录。')
+    hideDraftBanner()
     showToast(`编辑器挂载失败：${errText(err)}`, 'error')
     updateChrome()
     return
@@ -562,6 +775,8 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   updateChrome()
   // Task 8：目录用打开时取到的 doc.content 生成（与编辑器渲染的是同一份内容）
   renderTocFor(doc.content, doc.path)
+  // Task 9：挂载成功后检查本地草稿；与远端内容不同才显示「检测到未推送草稿」横幅
+  showDraftBannerIfAny(doc.content)
 }
 
 function handleSaveSettings(next: Settings): void {
@@ -597,6 +812,9 @@ function wireToolbar(): void {
     setMode(app.state.mode === 'read' ? 'edit' : 'read')
   })
   elements.pushButton.addEventListener('click', () => {
+    // Task 10 接线点（计划 T9 Step 1 第 3 条）：推送（putFile）成功后必须
+    // clearDraft(draftKey(repo, branch, path)) 清掉本文件草稿，再置 dirty=false、
+    // 更新 loadedContent/sha。本任务只预留接线点，不实现推送本身。
     showToast('推送功能尚未实现（后续任务提供）', 'info')
   })
 }
