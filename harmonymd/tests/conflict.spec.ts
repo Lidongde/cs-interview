@@ -17,9 +17,11 @@ const PATH = 'docs/a.md'
 const SHA_OLD = 'a'.repeat(40)
 const SHA_REMOTE = 'b'.repeat(40)
 const SHA_AFTER = 'c'.repeat(40)
+const SHA_B = 'e'.repeat(40)
 const LOCAL = '# 本地新内容\n'
 const REMOTE = '# 远端新内容\n'
 const MESSAGE = 'docs: update docs/a.md'
+const PATH_B = 'docs/b.md'
 const BACKUP_KEY = `harmonymd:backup/${REPO}/${BRANCH}/${PATH}`
 
 type Call = { url: string; init: Record<string, any> }
@@ -35,8 +37,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-/** 钉死序列：PUT#1 409（冲突）→ GET raw（带 ETag 的远端新内容）→ PUT#2 200 */
-function stubConflictFetch(): void {
+/**
+ * 钉死序列：PUT#1 409（冲突）→ GET raw（带 ETag 的远端新内容）→ PUT#2 200。
+ * opts.duringSecondPut：在 PUT#2 执行瞬间注入副作用（模拟在途窗口内用户切文件，
+ * 评审 I-1）；opts.put2Status：覆盖第二次 PUT 的响应状态码（409=双冲突、500=一般失败）。
+ */
+function stubConflictFetch(
+  opts: { duringSecondPut?: () => void; put2Status?: number } = {},
+): void {
   calls = []
   backupAtSecondPut = null
   vi.stubGlobal(
@@ -49,6 +57,9 @@ function stubConflictFetch(): void {
         return new Response(REMOTE, { status: 200, headers: { etag: `"${SHA_REMOTE}"` } })
       }
       backupAtSecondPut = stored.get(BACKUP_KEY) ?? null
+      opts.duringSecondPut?.()
+      const status = opts.put2Status ?? 200
+      if (status !== 200) return jsonResponse({ message: status === 409 ? 'conflict' : 'boom' }, status)
       return jsonResponse({
         content: { sha: SHA_AFTER, html_url: 'https://example.com/x' },
         commit: { sha: 'd'.repeat(40) },
@@ -167,6 +178,55 @@ describe('handleConflict（冲突兜底编排）', () => {
     expect(calls).toHaveLength(2) // GET 之后中止，没有第二次 PUT
     const backup = JSON.parse(stored.get(BACKUP_KEY) as string) as { content: string }
     expect(backup.content).toBe(REMOTE) // 备份已保全远端现状
+    expect(app.state.sha).toBe(SHA_OLD)
+    expect(app.state.dirty).toBe(true)
+  })
+
+  it('PUT#2 在途期间切换文件 → 复检失配：不落位、新文件 sha 未被污染、备份与 A 草稿保留', async () => {
+    stubConflictFetch({
+      // 模拟 openFile(B) 在 PUT#2 在途窗口内改写 state（评审 I-1 场景）
+      duringSecondPut: () => {
+        app.state.path = PATH_B
+        app.state.sha = SHA_B
+        app.state.dirty = false
+        app.state.loadedContent = '# B 的内容\n'
+      },
+    })
+    stored.set(draftKey(REPO, BRANCH, PATH), 'A 的未推送草稿')
+    app.adapter = { getMarkdown: () => LOCAL } as unknown as EditorAdapter
+    try {
+      await runConflictFlow(LOCAL)
+    } finally {
+      app.adapter = null
+    }
+
+    expect(calls).toHaveLength(3) // 覆盖已发生，但落位被 ④′ 复检拦下
+    expect(app.state.path).toBe(PATH_B)
+    expect(app.state.sha).toBe(SHA_B) // 关键：未被写成 SHA_AFTER（评审 :1033-1035 污染点）
+    expect(app.state.loadedContent).toBe('# B 的内容\n') // A 的落位不写入 B
+    expect(stored.get(draftKey(REPO, BRANCH, PATH))).toBe('A 的未推送草稿') // A 的草稿不被误清
+    expect(stored.get(BACKUP_KEY)).not.toBeNull() // 备份保留
+  })
+
+  it('双冲突（PUT#2 再 409）→ 不递归：fetch 停在 3 次、备份保留、state 不动', async () => {
+    stubConflictFetch({ put2Status: 409 })
+    await runConflictFlow(LOCAL)
+
+    expect(calls).toHaveLength(3) // PUT#1 + GET + PUT#2，无第二次 getFileRaw（不递归）
+    const backup = JSON.parse(stored.get(BACKUP_KEY) as string) as { content: string }
+    expect(backup.content).toBe(REMOTE) // ② 的备份未被后续流程覆盖
+    expect(app.state.sha).toBe(SHA_OLD)
+    expect(app.state.dirty).toBe(true)
+  })
+
+  it('PUT#2 抛非 ConflictError（500）→ 中止：不递归、备份保留、草稿与 dirty 保持', async () => {
+    stubConflictFetch({ put2Status: 500 })
+    stored.set(draftKey(REPO, BRANCH, PATH), '未推送草稿')
+    await runConflictFlow(LOCAL)
+
+    expect(calls).toHaveLength(3) // putFile 单发无重试，中止后无后续调用
+    expect(stored.get(BACKUP_KEY)).not.toBeNull() // 备份已存的事实写进文案
+    expect(stored.get(draftKey(REPO, BRANCH, PATH))).toBe('未推送草稿')
     expect(app.state.sha).toBe(SHA_OLD)
     expect(app.state.dirty).toBe(true)
   })

@@ -971,6 +971,7 @@ export function formatConflictBanner(ts: string): string {
  *   之后任何一步失败，远端旧版本都已保全在 localStorage）→ ③ 同文档守卫
  *   （备份已保全，但「本地覆盖远端」必须仍在同一文档上下文，切换/恢复竞争则
  *   放弃覆盖）→ ④ putFile 带远端新 sha 覆盖为本地内容（本地获胜）→
+ * ④′ 在途复检（评审 I-1：PUT#2 在途窗口内切文件/重开文档，落位必须复检）→
  * ⑤ 成功：横幅 + 落位（sameDoc/增量/syncSha 守卫语义与 fd98bf9 完全一致）。
  * 各步失败都落 toast、保持 dirty 与草稿，备份已存的事实写进文案。
  */
@@ -1012,6 +1013,21 @@ export async function handleConflict(ctx: ConflictContext): Promise<void> {
     showToast(`冲突覆盖失败：${errText(err)}；远端原内容已备份（${ts}），本地草稿保留`, 'error')
     return
   }
+  // ④′ 在途复检（评审 I-1）：PUT#2 在途数秒内用户可能已切到别的文件或重开
+  //   文档——此刻落位会把 A 的新 sha 写进 B 的 state、把 A 的横幅盖在 B 的界面
+  //   上。口径与 ③ / handlePushButton 五元组完全一致：与推送时捕获的基线比对。
+  //   期间 state.sha 不可能被改写（pushInFlight 仍为 true，落位尚未执行），
+  //   同文档时 sha 项恒等，仅 openSeq/repo/branch/path 变化会失配。
+  const stillSameAfter =
+    openSeq === ctx.seqAtPush &&
+    app.state.repo === ctx.repo &&
+    app.state.branch === ctx.branch &&
+    app.state.path === ctx.path &&
+    app.state.sha === ctx.sha
+  if (!stillSameAfter) {
+    showToast(`文件已在冲突处理期间切换，远端原内容已备份（${ts}），本次未覆盖落位`, 'error')
+    return
+  }
   // ⑤ 成功：横幅（含备份时间，用户可见反馈的钉死出口）+ 落位
   showConflictBanner(formatConflictBanner(ts))
   let liveContent: string | null = null
@@ -1020,7 +1036,7 @@ export async function handleConflict(ctx: ConflictContext): Promise<void> {
   } catch {
     liveContent = null
   }
-  const landing = decidePushLanding(true, liveContent, ctx.localContent)
+  const landing = decidePushLanding(stillSameAfter, liveContent, ctx.localContent)
   if (landing.clearDraft) {
     try {
       clearDraft(draftKey(ctx.repo, ctx.branch, ctx.path))
@@ -1030,6 +1046,8 @@ export async function handleConflict(ctx: ConflictContext): Promise<void> {
       showToast(`冲突覆盖成功，但清理本地草稿失败：${errText(err)}`, 'error')
     }
   }
+  // syncSha 分支：sha 已对齐远端，但 loadedContent 保持打开时加载的 C0——下次
+  // 推送的变更摘要会把已上远端的 D1 部分重复计入（多报、方向保守；评审 M-1）
   if (landing.syncSha) {
     app.state.sha = result.sha
   }

@@ -41,7 +41,7 @@ if (!g.document) {
 
 // Task 11：src/ui/toast.ts:47 在 window.setTimeout 上排队自动消失；失败路径的
 // handleConflict 会调 showToast，node 下没有 window——补一个最小桩。
-// setTimeout 用真计时器（toast.remove 走 document 桩，3.5s 后无害自净），
+// setTimeout 用真计时器、延迟置 0（回调立即排队：toast.remove 走 document 桩，无害），
 // 不用 makeAnything 代理：代理的「函数即返回值」会让 await 链拿到不可控对象。
 if (!g.window) {
   g.window = { setTimeout: (fn: () => void) => setTimeout(fn, 0), clearTimeout: (id: unknown) => clearTimeout(id as never) }
