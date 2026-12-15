@@ -4890,7 +4890,7 @@ perf stat -e允许指定硬件性能计数器事件。L1-dcache-loads统计L1数
 - [ ] **A.** bpftrace -e 'kprobe:vfs_read { @start[tid] = nsecs; } kretprobe:vfs_read /@start[tid]/ { @ns = hist(nsecs - @start[tid]); delete(@start[tid]); }'
 - [ ] **B.** perf probe --add vfs_read && perf record -e probe:vfs_read -aR sleep 10
 - [ ] **C.** ftrace echo vfs_read > /sys/kernel/debug/tracing/set_ftrace_filter
-- [ ] **D.** systemtap -e 'probe kernel.function("vfs_read") { println($$vars) }'
+- [ ] **D.** systemtap -e 'probe kernel.function("vfs_read") { println(\$\$vars) }'
 
 **我的回答**：
 
@@ -5285,7 +5285,7 @@ D错误：原因如下：
 
 - [ ] **A.** $?代表后台运行的最后一个进程的ID号。
 - [ ] **B.** $#代表传递进脚本的参数个数。
-- [ ] **C.** $$代表运行当前脚本的Linux进程ID。
+- [ ] **C.** \$\$代表运行当前脚本的Linux进程ID。
 - [ ] **D.** $*代表以一个单字符串显示所有向脚本传递的参数。
 
 **我的回答**：
