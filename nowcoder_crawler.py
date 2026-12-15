@@ -744,6 +744,111 @@ def save_index(all_data):
 
 TYPE_LABEL = {1: '单选', 2: '多选', 4: '判断'}
 
+_FENCE_OPEN_RE = re.compile(r'^\s*(`{3,}|~{3,})')
+
+
+def escape_block_math(text):
+    """把 markdown 文本里会被 Lute 当成块级公式开头的 ``$$`` 中和成 ``\\$\\$``。
+
+    背景（题库「截断」问题的根因，详见 harmonymd/src/markdown/sanitize.ts）：
+    行首（缩进 ≤2 空格）未配对的 ``$$``（如 shell 变量表 ``  $$  当前程式的PID``）
+    会让 Lute 把它当成块级公式开头、一路吃到文件尾——整篇文档从该处起变成
+    转义文本，目录有条目、DOM 无标题，点目录报「未找到标题」。
+    本应用数学引擎已关（math.engine='none'），``$$`` 没有渲染收益；
+    ``\\$`` 在 CommonMark 里渲染为字面 ``$``，所以转义后可见内容不变。
+
+    规则（与 harmonymd/src/markdown/sanitize.ts 的 escapeMathBlockDelimiters
+    同一算法，保证生成态与渲染态口径一致）：
+    - 围栏代码块（``` / ~~~，含缩进围栏）内的内容原样保留；
+    - 行内代码 span（反引号 run）内的内容原样保留；
+    - 已被反斜杠转义的（紧邻 ``\\``）跳过 → 幂等；
+    - 其余位置 ``$$`` → ``\\$\\$``。
+    """
+    if not text or '$$' not in text:
+        return text
+
+    out = []
+    fence = None          # (围栏字符, 开栏长度) 或 None
+    carry_ticks = 0       # 跨行延续的行内代码 span 反引号 run 长度
+    for raw_line in text.split('\n'):
+        if fence is not None:
+            out.append(raw_line)
+            stripped = raw_line.strip()
+            if len(stripped) >= fence[1] and stripped and all(c == fence[0] for c in stripped):
+                fence = None
+            continue
+        m = _FENCE_OPEN_RE.match(raw_line)
+        if m:
+            fence = (m.group(1)[0], len(m.group(1)))
+            out.append(raw_line)
+            continue
+        # 空行结束段落：跨行代码 span 不跨空行
+        if carry_ticks and not raw_line.strip():
+            carry_ticks = 0
+
+        line = []
+        i = 0
+        n = len(raw_line)
+        ticks = carry_ticks
+        while i < n:
+            ch = raw_line[i]
+            if ch == '\\':
+                # 反斜杠转义：下一个字符按字面处理（\$ 已转义不再中和；\` 不开 span）
+                line.append(raw_line[i:i + 2])
+                i += 2
+                continue
+            if ch == '`':
+                j = i
+                while j < n and raw_line[j] == '`':
+                    j += 1
+                run = j - i
+                if ticks == 0:
+                    # 找同长度闭栏；找到则整段原样保留
+                    k = j
+                    close = None
+                    while k < n:
+                        if raw_line[k] != '`':
+                            k += 1
+                            continue
+                        m2 = k
+                        while m2 < n and raw_line[m2] == '`':
+                            m2 += 1
+                        if m2 - k == run:
+                            close = m2
+                            break
+                        k = m2
+                    if close is not None:
+                        line.append(raw_line[i:close])
+                        i = close
+                        continue
+                    # 未配对：本行到此为字面量，但 span 可能延续到下一行
+                    line.append(raw_line[i:j])
+                    i = j
+                    ticks = run
+                    continue
+                line.append(raw_line[i:j])
+                i = j
+                if run == ticks:
+                    ticks = 0
+                continue
+            if ch == '$':
+                j = i
+                while j < n and raw_line[j] == '$':
+                    j += 1
+                if j - i >= 2 and ticks == 0:
+                    line.append('\\$\\$' * ((j - i) // 2))
+                    if (j - i) % 2:
+                        line.append('$')
+                else:
+                    line.append(raw_line[i:j])
+                i = j
+                continue
+            line.append(ch)
+            i += 1
+        out.append(''.join(line))
+        carry_ticks = ticks
+    return '\n'.join(out)
+
 
 def build_question_md(q, idx, tag_name):
     """生成单题的交互式 Markdown"""
@@ -755,7 +860,7 @@ def build_question_md(q, idx, tag_name):
     lines.append(f'> 标签：`{tag_name}` ｜ 类型：`{qtype}`')
     content = q.get('content') or q.get('title', '')
     lines.append('')
-    lines.append(content)
+    lines.append(escape_block_math(content))
     lines.append('')
 
     # 选项（可勾选自测）
@@ -764,7 +869,7 @@ def build_question_md(q, idx, tag_name):
         lines.append('')
         for i, opt in enumerate(q['options']):
             letter = chr(65 + i)
-            lines.append(f'- [ ] **{letter}.** {opt["content"]}')
+            lines.append(f'- [ ] **{letter}.** {escape_block_math(opt["content"])}')
         lines.append('')
 
     # 填写回答区
@@ -783,20 +888,20 @@ def build_question_md(q, idx, tag_name):
     lines.append('')
 
     if answer:
-        lines.append(f'**参考答案**：{answer}')
+        lines.append(f'**参考答案**：{escape_block_math(answer)}')
         lines.append('')
 
     if q.get('options') and user_ans:
         ans_ids = [aid.strip() for aid in str(user_ans).split(',')]
         chosen = [opt['content'] for opt in q['options'] if str(opt['id']) in ans_ids]
         if chosen:
-            lines.append(f'**爬虫提交的答案**：{", ".join(chosen)}（仅用于触发解析，不一定正确）')
+            lines.append(f'**爬虫提交的答案**：{escape_block_math(", ".join(chosen))}（仅用于触发解析，不一定正确）')
             lines.append('')
 
     if analysis:
         lines.append('**官方解析**：')
         lines.append('')
-        lines.append(analysis)
+        lines.append(escape_block_math(analysis))
         lines.append('')
 
     if not answer and not analysis:
