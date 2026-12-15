@@ -31,6 +31,12 @@ import type { CommitResult, FileDoc } from './api/types'
 import type { EditorAdapter, EditorMode } from './editor/adapter'
 import { createMilkdownAdapter, createVditorAdapter } from './editor/adapter'
 import { chosenAdapter } from './editor/pick'
+import {
+  mountStaticPreview,
+  nextDetailsOpenState,
+  setAllDetailsOpen,
+} from './editor/preview'
+import { createRenderGate } from './editor/render-gate'
 import { buildCommitMessage, loadSettings, saveSettings } from './state/settings'
 import type { Settings } from './state/settings'
 import { clearDraft, draftKey, loadDraft, saveBackup, saveDraft } from './state/drafts'
@@ -133,6 +139,8 @@ const APP_CSS = `
 .harmonymd-tree-item { margin: 0; }
 .harmonymd-tree-btn { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; color: #1f2937; cursor: pointer; word-break: break-all; }
 .harmonymd-tree-btn:hover { background: #f3f4f6; }
+.harmonymd-tree-dir-btn { font-weight: 600; color: #374151; }
+.harmonymd-tree-sublist { margin-left: 14px; padding-left: 2px; border-left: 1px solid #e5e7eb; }
 .harmonymd-toc-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid #e5e7eb; }
 .harmonymd-toc-head { padding: 8px 12px 0; }
 .harmonymd-toc-message { margin: 0; padding: 6px 12px; font-size: 12.5px; color: #6b7280; line-height: 1.7; }
@@ -159,6 +167,9 @@ const APP_CSS = `
 .harmonymd-btn-primary:hover:not(:disabled) { background: #1d4ed8; }
 .harmonymd-file-status { margin-left: auto; font-size: 12.5px; color: #6b7280; }
 .harmonymd-file-status.harmonymd-dirty { color: #b45309; font-weight: 600; }
+.harmonymd-render-status { font-size: 12.5px; color: #2563eb; font-weight: 600; display: none; }
+.harmonymd-render-status.harmonymd-rendering { display: inline; }
+.harmonymd-tree-busy { pointer-events: none; opacity: .55; }
 .harmonymd-guide { margin: auto; padding: 24px; max-width: 560px; font-size: 14px; line-height: 1.9; color: #4b5563; }
 .harmonymd-guide h2 { font-size: 17px; color: #111827; margin: 0 0 12px; }
 .harmonymd-guide ul { margin: 8px 0 0; padding-left: 20px; }
@@ -199,6 +210,10 @@ interface Elements {
   settingsButton: HTMLButtonElement
   modeButton: HTMLButtonElement
   pushButton: HTMLButtonElement
+  /** 读态一键展开/收起全部折叠块（perf 裁决：details 默认收起的可达性兜底） */
+  detailsButton: HTMLButtonElement
+  /** 主区「渲染中…」提示（挂载期防护，perf 必做 1） */
+  renderStatus: HTMLElement
 }
 
 let elements: Elements | null = null
@@ -341,6 +356,22 @@ function buildDom(): void {
   main.insertBefore(conflictBanner.root, banner.root)
   conflictBanner.closeBtn.addEventListener('click', hideConflictBanner)
 
+  // perf 必做 1/裁决：工具栏动态插入两个控件（骨架不动）——
+  // ①「展开/收起全部折叠块」按钮（读态 details 兜底）；②「渲染中…」状态提示。
+  // 都插在 fileStatus（margin-left:auto 的右侧信息位）之前
+  const toolbar = requireElement<HTMLElement>('harmonymd-toolbar')
+  const fileStatusNode = requireElement<HTMLElement>('harmonymd-file-status')
+  const detailsButton = document.createElement('button')
+  detailsButton.id = 'harmonymd-btn-details'
+  detailsButton.type = 'button'
+  detailsButton.className = 'harmonymd-btn'
+  detailsButton.textContent = '展开全部折叠块'
+  const renderStatus = document.createElement('span')
+  renderStatus.id = 'harmonymd-render-status'
+  renderStatus.className = 'harmonymd-render-status'
+  toolbar.insertBefore(detailsButton, fileStatusNode)
+  toolbar.insertBefore(renderStatus, fileStatusNode)
+
   elements = {
     root: requireElement<HTMLElement>('harmonymd-root'),
     sidebar,
@@ -361,6 +392,8 @@ function buildDom(): void {
     settingsButton: requireElement<HTMLButtonElement>('harmonymd-btn-settings'),
     modeButton: requireElement<HTMLButtonElement>('harmonymd-btn-mode'),
     pushButton: requireElement<HTMLButtonElement>('harmonymd-btn-push'),
+    detailsButton,
+    renderStatus,
   }
 
   // 图片上传（Task 12）：编辑容器 capture 阶段接 paste/drop/dragover，先于编辑器内核；
@@ -411,16 +444,27 @@ function updateFileStatus(): void {
 function updateChrome(): void {
   if (!elements) return
   const { mode } = app.state
-  elements.modeButton.disabled = !app.adapter
+  // 修复 1：read 态不再依赖编辑器实例（走静态渲染），只要有活动文档就允许切换；
+  // 切换进行中（read↔edit 都要重挂容器）或任何渲染（挂载）在途时强制禁用防连点
+  elements.modeButton.disabled =
+    !app.state.path || modeToggleInFlight || renderGate.busy
   elements.modeButton.textContent = mode === 'read' ? '切换到编辑' : '切换到阅读'
-  elements.modeButton.title = `当前模式：${mode === 'read' ? '阅读（只读）' : '编辑'}`
-  // 推送按钮：仅 dirty 时可用（计划 Step 1 门控）；推送进行中强制禁用（防双击）
-  elements.pushButton.disabled = !app.state.dirty || pushInFlight
+  elements.modeButton.title = modeToggleInFlight
+    ? '正在切换模式…'
+    : renderGate.busy
+      ? '正在渲染…'
+      : `当前模式：${mode === 'read' ? '阅读（静态渲染）' : '编辑（IR）'}`
+  // 推送按钮：仅 dirty 时可用（计划 Step 1 门控）；推送进行中或渲染在途强制禁用（防双击）
+  elements.pushButton.disabled = !app.state.dirty || pushInFlight || renderGate.busy
   elements.pushButton.title = pushInFlight
     ? '正在推送…'
     : app.state.dirty
       ? '推送修改到仓库'
       : '无未保存修改：编辑内容后此处可用'
+  // 读态 details 兜底按钮：仅读态且有活动文档可用；渲染在途同样禁用
+  elements.detailsButton.disabled =
+    app.state.mode !== 'read' || !app.state.path || renderGate.busy
+  elements.detailsButton.title = '批量展开/收起正文中的 <details> 折叠块（读态）'
   updateFileStatus()
 }
 
@@ -431,16 +475,148 @@ function destroyAdapter(): void {
   }
 }
 
+/* ---------------- read/edit 切换（修复 1：读态静态渲染） ---------------- */
+
+/** read/edit 切换的判定口径（纯函数，供 node 单测） */
+export interface ModeToggleInput {
+  mode: EditorMode
+  next: EditorMode
+  /** 是否有活动文档（app.state.path 非空） */
+  hasDocument: boolean
+  /** 编辑态是否产生了未推送修改 */
+  dirty: boolean
+  /** 上一次切换是否仍在进行（挂载未 settle） */
+  transitioning: boolean
+}
+
+/** 切换计划：allow=放行；flushDraft=离开编辑态前同步落草稿；toastDraftSaved=落草稿后提示 */
+export interface ModeTogglePlan {
+  allow: boolean
+  flushDraft: boolean
+  toastDraftSaved: boolean
+}
+
+/**
+ * read/edit 切换的统一口径：
+ * - 无文档 / 切换进行中 / 同态重复点击 → 不放行；
+ * - read→edit：重挂编辑器（IR），读态没有可编辑内容、无需 flush；
+ * - edit→read：销毁 IR 前把脏内容同步落草稿（编辑器即将不复存在），
+ *   落了草稿就提示「未推送修改已存草稿」。
+ */
+export function planModeToggle(input: ModeToggleInput): ModeTogglePlan {
+  const denied: ModeTogglePlan = { allow: false, flushDraft: false, toastDraftSaved: false }
+  if (!input.hasDocument) return denied
+  if (input.transitioning) return denied
+  if (input.next === input.mode) return denied
+  if (input.next === 'edit') return { allow: true, flushDraft: false, toastDraftSaved: false }
+  return { allow: true, flushDraft: input.dirty, toastDraftSaved: input.dirty }
+}
+
+/** 模式切换进行中标记：容器重挂未 settle 前忽略再次点击（防连点） */
+let modeToggleInFlight = false
+
+/**
+ * 挂载期互斥闸门（perf 必做 1，纯逻辑在 editor/render-gate.ts）：
+ * 同一时刻只允许一个渲染（读态 preview / 编辑态 IR 挂载）在途。
+ * seq 守卫只丢弃过期结果、不取消进行中的工作——ir 单次挂载是 1.9–3.3s 的
+ * 主线程长任务，并发堆叠会串行放大到页面无响应；闸门把在途期间到达的
+ * 打开请求记为待渲染项（覆盖语义，最新获胜），在途渲染结束后立即接力。
+ * 模式切换与草稿恢复挂载同样经闸门占坑，防「切换 + 打开」叠加。
+ */
+const renderGate = createRenderGate()
+
+/** 挂载期防护（perf 必做 1）：树点击禁用（视觉置灰）+ 主区「渲染中…」提示 */
+function setRenderBusy(busy: boolean): void {
+  if (!elements) return
+  elements.tree.classList.toggle('harmonymd-tree-busy', busy)
+  elements.renderStatus.classList.toggle('harmonymd-rendering', busy)
+  updateChrome()
+}
+
+/**
+ * 模式切换（修复 1 后不再是 adapter.setMode 的轻量转发）：
+ * - read→edit：重挂编辑器实例（IR），成功后 toast「已进入编辑模式」；
+ * - edit→read：先同步落草稿（适配器还活着），再销毁 IR、静态重渲染；
+ * - 失败一律 toast 并尽量保持一个可用画面（编辑挂载失败回退读态）。
+ */
 function setMode(next: EditorMode): void {
-  if (!app.adapter) return
-  try {
-    app.adapter.setMode(next)
-    app.state.mode = next
-  } catch (err) {
-    showToast(`切换模式失败：${errText(err)}`, 'error')
+  if (!elements) return
+  const plan = planModeToggle({
+    mode: app.state.mode,
+    next,
+    hasDocument: app.state.path !== '',
+    dirty: app.state.dirty,
+    transitioning: modeToggleInFlight,
+  })
+  if (!plan.allow) return
+  // perf 必做 1：渲染（挂载）在途时拒绝切换——切换挂载与在途渲染叠加会
+  // 把主线程长任务串行放大；排队切换语义也别扭（切换目标模式可能已变），直接拒绝
+  if (renderGate.busy) {
+    showToast('正在渲染，请稍候再切换模式', 'info', 2500)
     return
   }
+  renderGate.tryEnter()
+  setRenderBusy(true)
+  modeToggleInFlight = true
+  // 占住打开序号槽位：切换挂载期间任何在途 openFile 都失效
+  const seq = ++openSeq
   updateChrome()
+  const switching = next === 'edit' ? switchToEdit(seq) : switchToRead(plan, seq)
+  void switching.finally(() => {
+    modeToggleInFlight = false
+    // 切换路径不排队（拒绝语义），leave 正常返回 null；顺手释放保持口径统一
+    const pending = renderGate.leave()
+    setRenderBusy(false)
+    if (pending !== null) void openFile(pending)
+    updateChrome()
+  })
+}
+
+/** read→edit：用 loadedContent 重挂编辑器；失败回退读态静态渲染 */
+async function switchToEdit(seq: number): Promise<void> {
+  const content = app.state.loadedContent
+  // 先落模式再挂载：挂载核心按当前模式初始化适配器（且 onChange 的 dirty 门控生效）
+  app.state.mode = 'edit'
+  const ok = await mountEditorInstance(content, seq)
+  if (!ok) {
+    // 失败保持读态画面：mountEditorInstance 已清理容器并 toast
+    if (seq !== openSeq) return
+    app.state.mode = 'read'
+    try {
+      await mountStaticPreview(elements!.editor, content)
+    } catch {
+      /* 渲染失败极罕见；容器已空且已 toast 挂载失败，不再叠加 */
+    }
+    return
+  }
+  if (seq !== openSeq) return
+  updateChrome()
+  showToast('已进入编辑模式', 'info', 2500)
+}
+
+/** edit→read：先同步落草稿（适配器还活着），再销毁 IR、静态重渲染 */
+async function switchToRead(plan: ModeTogglePlan, seq: number): Promise<void> {
+  const content = app.state.loadedContent
+  if (plan.flushDraft) flushDraftSave()
+  // 读态不再依赖编辑器实例：销毁 IR（与打开新文件同一口径）
+  destroyAdapter()
+  if (elements) elements.editor.replaceChildren()
+  // 读态没有未保存修改的概念（内容=loadedContent）
+  if (app.state.dirty) app.state.dirty = false
+  try {
+    await mountStaticPreview(elements!.editor, content)
+  } catch (err) {
+    showToast(`切换到阅读失败：${errText(err)}`, 'error')
+    return
+  }
+  if (seq !== openSeq) return
+  app.state.mode = 'read'
+  // 新内容挂载完成：折叠块回到默认收起（GitHub 语义），按钮文案同步复位
+  resetDetailsButton()
+  if (plan.toastDraftSaved) showToast('未推送修改已存草稿', 'success', 2500)
+  updateChrome()
+  // 目录与读态内容一致，无需重算；但读态渲染完成后再对齐一次无妨——
+  // 直接沿用现有目录（同一份内容），避免 6024 行文档重复 extractTocEntries
 }
 
 /* ---------------- 题目目录（Task 8） ---------------- */
@@ -840,8 +1016,18 @@ async function restoreDraftFromBanner(): Promise<void> {
     hideDraftBanner()
     return
   }
+  // perf 必做 1：渲染在途时拒绝恢复（恢复也是一次完整挂载，叠加会放大长任务）
+  if (renderGate.busy) {
+    showToast('正在渲染，请稍候再恢复草稿', 'info', 2500)
+    return
+  }
+  renderGate.tryEnter()
+  setRenderBusy(true)
   // 走与 openFile 相同的挂载管线；递增序号使任何在途打开失效，本次重建占住槽位
   const seq = ++openSeq
+  // 修复 1：mountDocument 按当前模式分流（read=静态渲染/edit=IR），
+  // 「继续草稿」语义是回到编辑器，显式置 edit 态再挂载
+  app.state.mode = 'edit'
   hideDraftBanner()
   // 丢弃恢复前旧编辑器的未落盘快照：用户显式选择了草稿内容，若放行迟到写入，
   // 恢复前输入的内容会在挂载完成后覆盖刚恢复的草稿键，造成编辑器与草稿不一致
@@ -852,7 +1038,11 @@ async function restoreDraftFromBanner(): Promise<void> {
     await mountDocument({ path: app.state.path, sha: app.state.sha, content: draft }, seq)
   } catch (err) {
     showToast(`草稿恢复失败：${errText(err)}`, 'error')
-    return
+  } finally {
+    // 与 openFile 同口径：释放闸门并接力排队项（恢复路径拒绝排队语义下正常为 null）
+    const pending = renderGate.leave()
+    setRenderBusy(false)
+    if (pending !== null) void openFile(pending)
   }
   if (seq !== openSeq) return
   // 挂载失败：mountDocument 已复位状态并 toast，这里不得再补写状态
@@ -1272,6 +1462,15 @@ async function openFile(path: string): Promise<void> {
     showToast('尚未配置 token 与仓库，无法打开文件', 'error')
     return
   }
+  // perf 必做 1：同一时刻只允许一个渲染在途——ir 单次挂载是秒级主线程长任务，
+  // 并发堆叠会串行放大到「页面无响应」。在途时新请求改为排队（覆盖旧排队项，
+  // 最新获胜），在途渲染结束后由 finally 立即接力打开
+  if (!renderGate.tryEnter()) {
+    renderGate.queue(path)
+    showToast(`正在渲染，已排队打开「${path}」`, 'info', 2500)
+    return
+  }
+  setRenderBusy(true)
   const seq = ++openSeq
   if (elements) elements.fileStatus.textContent = `正在加载 ${path} …`
   // 切换文件时先清空旧目录，再渲染新目录
@@ -1290,22 +1489,112 @@ async function openFile(path: string): Promise<void> {
     resetToc('文档加载失败，未生成目录。')
     showToast(`打开文件失败：${errText(err)}`, 'error')
     updateChrome()
+  } finally {
+    // 渲染结束：释放闸门并取走排队项立即接力（若设置变更使排队项过期，
+    // openFile 内部的 token/repo 校验会拒绝它）
+    const pending = renderGate.leave()
+    setRenderBusy(false)
+    if (pending !== null) void openFile(pending)
   }
 }
 
 async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
-  // 切换文件前必须先销毁旧适配器实例（否则 vditor 会残留上一次的 DOM 与监听）
-  destroyAdapter()
   if (!elements) return
+  if (app.state.mode === 'edit') {
+    // 「继续草稿」等场景直接进编辑态：走编辑器挂载；失败由本函数复位文档状态
+    const ok = await mountEditorInstance(doc.content, seq)
+    if (!ok) {
+      if (seq !== openSeq) return
+      // 旧实例已销毁，状态不能还指着旧文件：清空，避免状态与界面不一致
+      app.state.path = ''
+      app.state.sha = ''
+      app.state.loadedContent = ''
+      app.state.dirty = false
+      pushOrigin = null
+      resetToc('编辑器挂载失败，未生成目录。')
+      hideDraftBanner()
+      hideConflictBanner()
+      updateChrome()
+      return
+    }
+    if (seq !== openSeq) return
+    finishOpenDocument(doc, seq)
+    return
+  }
+  // 读态入口（修复 1）：静态渲染，与编辑器实例无关
+  await mountPreviewDocument(doc, seq)
+}
+
+/** 打开成功后的公共收尾（编辑态/读态一致）：状态落位 + chrome/目录/草稿横幅 */
+function finishOpenDocument(doc: FileDoc, seq: number): void {
+  if (seq !== openSeq) return
+  app.state.path = doc.path
+  app.state.sha = doc.sha
+  app.state.loadedContent = doc.content
+  app.state.dirty = false
+  // Task 10：快照文档来源 repo@branch（跨仓推送防护，T9 评审 M-2 落地）。
+  // 「继续草稿」恢复走同一条 mountDocument 管线，此处同样成立
+  //（横幅上下文在设置变更时已收起，恢复时的 state 即草稿所属仓分支）
+  pushOrigin = { repo: app.state.repo, branch: app.state.branch }
+  hideGuide()
+  updateChrome()
+  // 新内容挂载完成：折叠块回到默认收起（GitHub 语义），按钮文案同步复位
+  resetDetailsButton()
+  // Task 8：目录用打开时取到的 doc.content 生成（与渲染的是同一份内容）
+  renderTocFor(doc.content, doc.path)
+  // Task 9：挂载成功后检查本地草稿；与远端内容不同才显示「检测到未推送草稿」横幅
+  showDraftBannerIfAny(doc.content)
+}
+
+/**
+ * 读态挂载（修复 1）：Vditor.preview 静态渲染（editor/preview.ts），
+ * 不创建编辑器实例——read 态打开大文档不再为 IR 实例付出挂载成本。
+ */
+async function mountPreviewDocument(doc: FileDoc, seq: number): Promise<void> {
+  if (!elements) return
+  destroyAdapter()
   // 入口清空共享容器：语义=开始打开新文件，顺带清掉任何孤儿 host
   elements.editor.replaceChildren()
+  try {
+    await mountStaticPreview(elements.editor, doc.content)
+  } catch (err) {
+    if (seq !== openSeq) return
+    // 清掉渲染残留的 host（此处必然是本序号自己的 DOM，见 seq 占位约定）
+    elements.editor.replaceChildren()
+    // 复位口径与编辑器挂载失败一致：无活动文档
+    app.state.path = ''
+    app.state.sha = ''
+    app.state.loadedContent = ''
+    app.state.dirty = false
+    pushOrigin = null
+    resetToc('渲染失败，未生成目录。')
+    hideDraftBanner()
+    hideConflictBanner()
+    showToast(`渲染失败：${errText(err)}`, 'error')
+    updateChrome()
+    return
+  }
+  if (seq !== openSeq) return
+  finishOpenDocument(doc, seq)
+}
 
+/**
+ * 编辑器挂载核心（打开文件编辑态与 read→edit 切换共用）。
+ *
+ * 成功：注册 onChange 并把适配器赋给 app.adapter，返回 true。
+ * 失败/超时/挂载期间过期：只清理自己的 host 与实例（toast 失败原因），
+ * 返回 false；文档状态复位或读态回退由调用方决定。
+ */
+async function mountEditorInstance(content: string, seq: number): Promise<boolean> {
+  if (!elements) return false
+  // 切换前必须先销毁旧适配器实例（否则 vditor 会残留上一次的 DOM 与监听）
+  destroyAdapter()
   // per-mount host（修复挂载竞态，同探针页 src/probe/main.ts 的做法）：
   // 本次挂载的 DOM 全部落在这个独立节点上。vditor 渲染是直接写传入容器（库行为，改不了），
   // 挂载慢的旧文件（A）迟到 initUI 时，清空/注入的都只是自己的 host，
   // 不会碰先挂载完成的新文件（C）的 DOM。
   const host = document.createElement('div')
-  elements.editor.appendChild(host)
+  elements.editor.replaceChildren(host)
 
   const adapter =
     chosenAdapter === 'vditor' ? createVditorAdapter() : createMilkdownAdapter()
@@ -1322,7 +1611,7 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   })
 
   try {
-    const mountPromise = adapter.mount(host, doc.content)
+    const mountPromise = adapter.mount(host, content)
     // 超时兜底后若 mount 迟到 reject，不允许变成 unhandled rejection：
     // 给原始 promise 预挂 no-op catch（race 仍监听原始 promise，语义不变）
     void mountPromise.catch(() => {})
@@ -1334,46 +1623,22 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
     // 绝不 replaceChildren 共享容器（可能装着竞态中先挂载完成的别的文件）
     adapter.destroy()
     host.remove()
-    if (seq !== openSeq) return
-    // 旧实例已销毁，状态不能还指着旧文件：清空，避免状态与界面不一致
-    app.state.path = ''
-    app.state.sha = ''
-    app.state.loadedContent = ''
-    app.state.dirty = false
-    // 挂载失败 = 无活动文档：推送来源快照一并失效
-    pushOrigin = null
-    resetToc('编辑器挂载失败，未生成目录。')
-    hideDraftBanner()
-    hideConflictBanner()
+    if (seq !== openSeq) return false
     showToast(`编辑器挂载失败：${errText(err)}`, 'error')
-    updateChrome()
-    return
+    return false
   }
   if (seq !== openSeq) {
     // 挂载期间又打开了别的文件：只销毁这个过期实例并移除自己的 host，
     // 不碰共享容器（里面是当前文件正在使用的 DOM）
     adapter.destroy()
     host.remove()
-    return
+    return false
   }
-  // vditor 挂载后默认 edit 态，这里显式对齐当前模式（首次打开为 read）
+  // vditor 挂载后默认 edit 态，这里显式对齐当前模式（read 态不会走到这里）
   adapter.setMode(app.state.mode)
   adapter.onChange(handleEditorChange)
   app.adapter = adapter
-  app.state.path = doc.path
-  app.state.sha = doc.sha
-  app.state.loadedContent = doc.content
-  app.state.dirty = false
-  // Task 10：快照文档来源 repo@branch（跨仓推送防护，T9 评审 M-2 落地）。
-  // 「继续草稿」恢复走同一条 mountDocument 管线，此处同样成立
-  //（横幅上下文在设置变更时已收起，恢复时的 state 即草稿所属仓分支）
-  pushOrigin = { repo: app.state.repo, branch: app.state.branch }
-  hideGuide()
-  updateChrome()
-  // Task 8：目录用打开时取到的 doc.content 生成（与编辑器渲染的是同一份内容）
-  renderTocFor(doc.content, doc.path)
-  // Task 9：挂载成功后检查本地草稿；与远端内容不同才显示「检测到未推送草稿」横幅
-  showDraftBannerIfAny(doc.content)
+  return true
 }
 
 export function handleSaveSettings(next: Settings): void {
@@ -1407,12 +1672,42 @@ export function handleSaveSettings(next: Settings): void {
     // ② 在途推送/冲突/图片上传的复检因 openSeq 失配保守跳过落位/插入（正是想要的语义）；
     // ③ 已打开文档继续编辑不受影响（下次推送时重新捕获 openSeq）
     openSeq++
+    // 闸门排队项同样可能指向旧分支的路径（接力打开会 404），一并丢弃
+    renderGate.clearPending()
     // M-2：repo/branch 变更后横幅上下文（旧仓文件的草稿键）已失效，收起避免跨仓误恢复；
     // 草稿本身留在 localStorage，之后重新打开那个文件仍会按需出现横幅
     hideDraftBanner()
     hideConflictBanner()
   }
   void refreshTree()
+}
+
+/**
+ * 读态一键展开/收起全部折叠块（perf 裁决：preview 默认收起 = GitHub 网页语义，
+ * 题库答案解析本就设计为折叠在 details 里；此按钮是可达性兜底）。
+ * 下一步状态：存在未展开 → 全部展开；否则 → 全部收起（纯逻辑在 editor/preview.ts）。
+ */
+function toggleAllDetails(): void {
+  if (!elements) return
+  const items = Array.from(elements.editor.querySelectorAll('details'))
+  if (items.length === 0) {
+    showToast('本文档没有可折叠的 details 块', 'info', 2200)
+    return
+  }
+  const open = nextDetailsOpenState(items)
+  setAllDetailsOpen(items, open)
+  elements.detailsButton.textContent = open ? '收起全部折叠块' : '展开全部折叠块'
+  showToast(
+    open ? `已展开全部 ${items.length} 个折叠块` : `已收起全部 ${items.length} 个折叠块`,
+    'success',
+    2200,
+  )
+}
+
+/** 新内容挂载后复位折叠块按钮文案（内容变了，开合状态回到默认收起） */
+function resetDetailsButton(): void {
+  if (!elements) return
+  elements.detailsButton.textContent = '展开全部折叠块'
 }
 
 function wireToolbar(): void {
@@ -1425,6 +1720,7 @@ function wireToolbar(): void {
     // Task 10：一键回推（成功路径内完成 toast 摘要 → clearDraft → 状态落位）
     void handlePushButton()
   })
+  elements.detailsButton.addEventListener('click', toggleAllDetails)
 }
 
 function bootstrap(): void {

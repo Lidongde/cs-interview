@@ -9,7 +9,8 @@
  * - getValue(): string；insertValue(value: string, render?: boolean)；
  *   disabled()/enable()；destroy(): void；根元素为 vditor.vditor.element（IVditor）。
  *
- * read 态锁定（已核对 dist/index.js 实际实现）：
+ * read 态锁定（已核对 dist/index.js 实际实现；修复 1 后主流程 read 态走
+ * editor/preview.ts 静态渲染，本锁定仅作 ir 读态兜底保留）：
  * - vditor.disabled() 仅置 ir 元素 contenteditable=false 并禁工具栏——
  *   ir 的 checkbox 点击 handler（`event.target.tagName === "INPUT"` 分支）
  *   不校验 disabled 态，勾选仍可切换 → readonly 不覆盖任务列表（brief 预期内）。
@@ -25,6 +26,7 @@
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import { stripOpenAttributes } from '../markdown/details'
+import { VDITOR_CDN } from './preview'
 import type { EditorAdapter, EditorMode } from './adapter'
 
 const READONLY_CLASS = 'harmonymd-vditor-readonly'
@@ -92,6 +94,19 @@ export function createVditorAdapter(): EditorAdapter {
           vditor = new Vditor(container, {
             mode: 'ir',
             value: markdown,
+            cdn: VDITOR_CDN,
+            // 行内公式/数学块不在 ir 内实时排版（修复 1 同口径：mathRender
+            // 只在 engine 为 KaTeX/MathJax 时注入公式库；'none' 为源码验证
+            // 的关闭开关，类型声明只有两值故做最小旁路）。大文档下 KaTeX
+            // 对每处公式重排是显著挂载耗时，且 IR 内公式编辑体验有限。
+            // perf 必做 4：markdown.inlineMath=false（dist 实际选项名，走
+            // options.preview.markdown.inlineMath → lute.SetInlineMath），
+            // Lute 不再把 `$...$` 解析为行内公式——题库 shell 内容 `$!`
+            // 不再触发 KaTeX 误判报错；公式按 N7 语义原样文本呈现。
+            preview: {
+              markdown: { inlineMath: false },
+              math: { engine: 'none' as unknown as 'KaTeX' },
+            },
             // 原型不需要 localStorage 草稿缓存（state/drafts 属 Task 3 职责）。
             cache: { enable: false },
             after: () => {
@@ -99,6 +114,10 @@ export function createVditorAdapter(): EditorAdapter {
               // 构造时未指定 initial mode 概念，默认 edit；若控制器 mount 前
               // 期望 read，可在 mount 后立即 setMode('read')。
               mode = 'edit'
+              // 初始 value 经 options 注入，不进 undo 栈；但为避免「以读态
+              // 打开 → 切编辑 → Ctrl+Z 顶出历史内容」（修复 1 顺带项），把
+              // 当前快照重置为 undo 起点（公开 API，清空 undo & redo 栈）。
+              vditor?.clearStack()
               resolve()
             },
             input: () => emitChange(),

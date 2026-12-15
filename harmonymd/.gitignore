@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# vditor 运行时 vendor 产物（npm run vendor:vditor 生成，不入库）
+public/vditor/
+# 诊断 mock 夹具（从 nowcoder_data 拷贝的大文件副本，不入库）
+public/repro-mock/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

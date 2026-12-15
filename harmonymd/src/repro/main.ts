@@ -16,7 +16,7 @@
  */
 
 import contentRaw from '../../../nowcoder_data/output/Linux-01.md?raw'
-import { createVditorAdapter, type VditorEditorAdapter } from '../editor/adapter'
+import { createVditorAdapter, type EditorAdapter } from '../editor/adapter'
 
 const CONTENT = contentRaw
 
@@ -28,25 +28,24 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   return el as T
 }
 const metaEl = $('#meta')
-const scrollMetaEl = $('#meta-scroll')
 const hostIr = $('#host-ir')
 const frameIr = $('#frame-ir')
 const hostPreview = $('#host-preview')
 const framePreview = $('#frame-preview')
 const hostCheck = $('#host-check')
 const reportBody = $('#report-body')
-const btnIr = $('#btn-ir')
-const btnPreview = $('#btn-preview')
-const btnBlank = $('#btn-blank')
-const btnScroll = $('#btn-scroll')
-const btnScrollCont = $('#btn-scroll-continuous')
-const btnCheckSample = $('#btn-check-sample')
-const btnCheckFile = $('#btn-check-file')
-const btnClear = $('#btn-clear')
+const btnIr = $<HTMLButtonElement>('btn-ir')
+const btnPreview = $<HTMLButtonElement>('btn-preview')
+const btnBlank = $<HTMLButtonElement>('btn-blank')
+const btnScroll = $<HTMLButtonElement>('btn-scroll')
+const btnScrollCont = $<HTMLButtonElement>('btn-scroll-continuous')
+const btnCheckSample = $<HTMLButtonElement>('btn-check-sample')
+const btnCheckFile = $<HTMLButtonElement>('btn-check-file')
+const btnClear = $<HTMLButtonElement>('btn-clear')
 const cdnSelect = $<HTMLSelectElement>('cdn-select')
 
 // ---------- 状态 ----------
-let irAdapter: VditorEditorAdapter | null = null
+let irAdapter: EditorAdapter | null = null
 let irMounted = false
 let previewRendered = false
 let activeSide: 'ir' | 'preview' | null = null
@@ -222,14 +221,14 @@ function countDom(el: HTMLElement): { nodes: number; checkboxes: number; checkbo
 async function renderPreview(): Promise<void> {
   hostPreview.replaceChildren()
   framePreview.scrollTop = 0
-  const cdn = cdnSelect.value === 'local' ? '/node_modules/vditor' : undefined
+  const cdn = cdnSelect.value === 'local' ? '/vditor' : undefined
   const VditorCtor = (await import('vditor')).default
 
   const p = beginPhase(`preview-render（Vditor.preview 静态渲染，cdn=${cdn ?? 'unpkg 默认'}）`)
   const t0 = performance.now()
   const el = hostPreview as HTMLDivElement
   // 注意：vditor 4.0.1 preview/md2html 不容忍 options===undefined（内部直接读 options.cdn）
-  await VditorCtor.preview(el, CONTENT, cdn ? { cdn } : {})
+  await VditorCtor.preview(el, CONTENT, cdn ? { cdn, mode: 'light' } : { mode: 'light' })
   const tRender = performance.now()
   previewRendered = true
   activeSide = 'preview'
@@ -445,7 +444,7 @@ async function runSampleChecks(): Promise<void> {
   const VditorCtor = (await import('vditor')).default
   const lines: string[] = []
   // Lute 原始 md2html（未经渲染器后处理），看公式在原始串中的形态
-  const rawHtml = await VditorCtor.md2html(SAMPLE_MD, {})
+  const rawHtml = await VditorCtor.md2html(SAMPLE_MD, { mode: 'light' })
   const mathIdx = rawHtml.indexOf('\\(')
   const mathLangIdx = rawHtml.indexOf('language-math')
   lines.push(`【md2html 原始串】含 "\\(" 原文：${mathIdx >= 0 ? `是（位置 ${mathIdx}）` : '否'}`)
@@ -454,7 +453,7 @@ async function runSampleChecks(): Promise<void> {
     `【md2html 原始串】含 setext/标题 id：h1 id=${/h1 id="[^"]+"/.test(rawHtml)}；details 原样透传=${rawHtml.includes('<details>')}`
   )
   // 完整 preview（含 KaTeX/highlight 等渲染器）
-  await VditorCtor.preview(hostCheck as HTMLDivElement, SAMPLE_MD, {})
+  await VditorCtor.preview(hostCheck as HTMLDivElement, SAMPLE_MD, { mode: 'light' })
   const mathEls = hostCheck.querySelectorAll('.language-math')
   const katexEls = hostCheck.querySelectorAll('.katex')
   const mathText = Array.from(hostCheck.querySelectorAll('p'))
