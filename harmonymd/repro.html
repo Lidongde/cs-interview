@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HarmonyMD 性能诊断复现页（perf-diag）</title>
+    <style>
+      body {
+        margin: 0 auto;
+        max-width: 1720px;
+        padding: 16px 24px 48px;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 14px;
+      }
+      #meta {
+        white-space: pre-wrap;
+        margin: 8px 0;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin: 8px 0;
+      }
+      .controls button {
+        padding: 6px 14px;
+        cursor: pointer;
+      }
+      .controls button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      .controls select,
+      .controls input[type="number"] {
+        padding: 4px 6px;
+      }
+      #frames {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        margin-top: 12px;
+      }
+      @media (max-width: 1100px) {
+        #frames {
+          grid-template-columns: 1fr;
+        }
+      }
+      .frame {
+        border: 1px solid #bcbcbc;
+        border-radius: 6px;
+        height: 560px;
+        overflow: auto;
+        /* 与主应用 .harmonymd-editor 同款：滚动容器、内容区 padding 内收 */
+        padding: 8px 16px 24px;
+        min-width: 0;
+      }
+      .frame-label {
+        font-size: 13px;
+        margin: 12px 0 4px;
+      }
+      #report {
+        margin-top: 16px;
+      }
+      pre.sect {
+        white-space: pre-wrap;
+        word-break: break-all;
+        border: 1px solid #d5d5d5;
+        border-radius: 4px;
+        padding: 10px;
+        font-size: 12px;
+        line-height: 1.55;
+        margin: 6px 0 14px;
+        font-family: Consolas, "Courier New", monospace;
+      }
+      .note {
+        font-size: 13px;
+        color: #666;
+      }
+      #hidden-check-zone {
+        position: absolute;
+        width: 900px;
+        height: 600px;
+        left: -10000px;
+        top: 0;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>HarmonyMD 性能诊断复现页 — Linux-01.md 全文（诊断专用，不进生产路径）</h1>
+    <div id="meta">内容构建中…（vite ?raw 构建期内联，无运行时 fetch、无 token）</div>
+    <div class="controls">
+      <label>脚本 CDN：
+        <select id="cdn-select">
+          <option value="unpkg" selected>unpkg（与生产一致，含网络）</option>
+          <option value="local">本地 node_modules（纯 CPU，剔除网络）</option>
+        </select>
+      </label>
+      <button id="btn-ir" type="button">① ir 挂载全文（生产 read 三层锁）</button>
+      <button id="btn-preview" type="button">② preview 静态渲染全文</button>
+      <button id="btn-blank" type="button">③ 空白对照</button>
+      <button id="btn-scroll" type="button" disabled>④ 滚动压测（左=ir / 右=preview 各 20 次）</button>
+      <button id="btn-scroll-continuous" type="button" disabled>⑤ 连续滚动 3s（当前活动侧）</button>
+      <button id="btn-check-sample" type="button">⑥ 行为核对·合成样本（标题锚点/details/任务列表/公式/代码高亮）</button>
+      <button id="btn-check-file" type="button" disabled>⑦ 行为核对·本文件 preview 产物</button>
+      <button id="btn-clear" type="button">清空重跑</button>
+    </div>
+    <div id="meta-scroll" class="note">滚动压测口径：scrollTop 步进 + WheelEvent 派发，20 次 × 50ms 间隔；longtask 由 PerformanceObserver 全程记录后按时间窗归属。</div>
+    <div id="frames">
+      <div>
+        <div class="frame-label">左侧帧 = ir 挂载目标（滚动容器，同 .harmonymd-editor overflow:auto）</div>
+        <div class="frame" id="frame-ir"><div id="host-ir"></div></div>
+      </div>
+      <div>
+        <div class="frame-label">右侧帧 = preview 渲染目标</div>
+        <div class="frame" id="frame-preview"><div id="host-preview"></div></div>
+      </div>
+    </div>
+    <div id="hidden-check-zone"><div id="host-check"></div></div>
+    <div id="report">
+      <h2>结果报告（同步输出到 console 与 window.__REPRO__）</h2>
+      <div id="report-body">（尚未运行）</div>
+    </div>
+    <script type="module" src="/src/repro/main.ts"></script>
+  </body>
+</html>
