@@ -34,6 +34,17 @@ export const VDITOR_CDN = '/vditor'
 export const PREVIEW_TIMEOUT_MS = 30000
 
 /**
+ * M-5：vditor 的类型层只接受 'KaTeX' | 'MathJax'，但 mathRender 运行时仅在
+ * 这两个分支里注入公式库，engine='none' 两个分支都不进——是合法的「关闭公式」
+ * 值（vditor dist/index.js mathRender 源码两分支实证，见 dist:3518/3554 附近）。
+ * 用命名常量承载这次最小类型旁路，避免裸 `as unknown as 'KaTeX'` 散落难查。
+ */
+const MATH_ENGINE_OFF = 'none' as unknown as 'KaTeX'
+
+/** 供 IR 侧（editor/vditor.ts）与读态共用同一关闭常量与注释口径 */
+export { MATH_ENGINE_OFF }
+
+/**
  * 在容器内挂载静态只读渲染（会清空容器原有内容）。
  *
  * settle 保证（perf 必做 2）：
@@ -76,7 +87,7 @@ export function mountStaticPreview(container: HTMLElement, markdown: string): Pr
         lang: 'zh_CN',
         mode: 'light',
         hljs: { enable: true, style: 'github' },
-        math: { engine: 'none' as unknown as 'KaTeX' },
+        math: { engine: MATH_ENGINE_OFF },
         markdown: { inlineMath: false },
         after: settleOk,
       })

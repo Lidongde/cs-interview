@@ -564,7 +564,9 @@ function setMode(next: EditorMode): void {
   const switching = next === 'edit' ? switchToEdit(seq) : switchToRead(plan, seq)
   void switching.finally(() => {
     modeToggleInFlight = false
-    // 切换路径不排队（拒绝语义），leave 正常返回 null；顺手释放保持口径统一
+    // M-1 注释改实：树 busy 仅 pointer-events:none——键盘/编程路径仍可触发
+    // openFile→queue，此处 leave 取到的 pending 由下方接力逻辑处理；
+    // 切换自身不排队（拒绝语义），leave 正常返回 null，顺手释放保持口径统一
     const pending = renderGate.leave()
     setRenderBusy(false)
     if (pending !== null) void openFile(pending)
@@ -590,6 +592,9 @@ async function switchToEdit(seq: number): Promise<void> {
     return
   }
   if (seq !== openSeq) return
+  // I-1：read→edit 重挂后重新检查草稿横幅，与打开文件成功后同一口径
+  // （切模式会销毁旧编辑器实例，旧横幅语义已随 openFile 的 hideDraftBanner 清掉）
+  showDraftBannerIfAny(content)
   updateChrome()
   showToast('已进入编辑模式', 'info', 2500)
 }
@@ -597,7 +602,16 @@ async function switchToEdit(seq: number): Promise<void> {
 /** edit→read：先同步落草稿（适配器还活着），再销毁 IR、静态重渲染 */
 async function switchToRead(plan: ModeTogglePlan, seq: number): Promise<void> {
   const content = app.state.loadedContent
-  if (plan.flushDraft) flushDraftSave()
+  if (plan.flushDraft) {
+    try {
+      flushDraftSave()
+    } catch (err) {
+      // M-4：草稿落盘失败（如 localStorage 配额）不得悬在闸门里——toast 后中止
+      // 切换并保持编辑态（IR 实例未销毁，用户可重试）；外层 finally 仍会释放 renderGate
+      showToast(`草稿保存失败，已取消切换：${errText(err)}`, 'error')
+      return
+    }
+  }
   // 读态不再依赖编辑器实例：销毁 IR（与打开新文件同一口径）
   destroyAdapter()
   if (elements) elements.editor.replaceChildren()
@@ -730,6 +744,11 @@ export function shouldShowDraftBanner(
  */
 let draftBannerContext: { key: string; remoteContent: string } | null = null
 
+/** 横幅上下文只读访问：node 单测无 DOM，用 context 是否置位断言横幅出现/未出现 */
+export function readDraftBannerContext(): { key: string; remoteContent: string } | null {
+  return draftBannerContext
+}
+
 /** 草稿保存防抖时长（与目录刷新同一约定：800ms，见 util/debounce.ts） */
 const DRAFT_SAVE_DEBOUNCE_MS = 800
 
@@ -805,7 +824,7 @@ function currentDraftKey(): string | null {
 }
 
 /** 打开文件成功后检查本地草稿：与远端内容不同才显示横幅。读 localStorage 失败 → toast，不静默 */
-function showDraftBannerIfAny(loadedContent: string): void {
+export function showDraftBannerIfAny(loadedContent: string): void {
   hideDraftBanner()
   const key = currentDraftKey()
   if (!key) return
@@ -821,8 +840,10 @@ function showDraftBannerIfAny(loadedContent: string): void {
 }
 
 function showDraftBanner(key: string, remoteContent: string): void {
-  if (!elements) return
+  // 先置展示快照、再守卫 DOM 更新：快照是横幅语义的来源（恢复/丢弃都以它为准），
+  // node 单测无 elements 时也用它断言「横幅出现/未出现」
   draftBannerContext = { key, remoteContent }
+  if (!elements) return
   elements.draftBannerMessage.textContent =
     '检测到未推送草稿：本地保存的内容与远端不同。点「继续草稿」恢复编辑，点「用远端」丢弃本地草稿。'
   elements.draftBanner.classList.add('harmonymd-visible')
@@ -1464,37 +1485,47 @@ async function openFile(path: string): Promise<void> {
   }
   // perf 必做 1：同一时刻只允许一个渲染在途——ir 单次挂载是秒级主线程长任务，
   // 并发堆叠会串行放大到「页面无响应」。在途时新请求改为排队（覆盖旧排队项，
-  // 最新获胜），在途渲染结束后由 finally 立即接力打开
-  if (!renderGate.tryEnter()) {
-    renderGate.queue(path)
-    showToast(`正在渲染，已排队打开「${path}」`, 'info', 2500)
-    return
-  }
-  setRenderBusy(true)
-  const seq = ++openSeq
-  if (elements) elements.fileStatus.textContent = `正在加载 ${path} …`
-  // 切换文件时先清空旧目录，再渲染新目录
-  resetToc('正在加载文档…')
-  // Task 9：切文件即收起旧横幅；旧文件若有未落盘的草稿先写（防抖窗口 <800ms 的改动不丢）
-  hideDraftBanner()
-  // Task 11：旧文件的冲突处理结果对新文件同样是过期信息
-  hideConflictBanner()
-  flushDraftSave()
+  // 最新获胜），在途渲染结束后由 finally 立即接力打开。
+  // M-3：闸门入口与异常兜底同域（tryEnter 之后到 mountDocument 之间的任何异常
+  // ——包括 flushDraftSave 的 localStorage 配额错——都会走 finally 释放，
+  // 不会留下 busy 卡死形态）
+  let entered = false
+  let seq = 0
   try {
+    if (!renderGate.tryEnter()) {
+      renderGate.queue(path)
+      // M-2：明示覆盖语义——连点时仅保留最后一次点击
+      showToast(`正在渲染，已排队打开「${path}」（多次点击仅保留最后一次）`, 'info', 2500)
+      return
+    }
+    entered = true
+    setRenderBusy(true)
+    seq = ++openSeq
+    if (elements) elements.fileStatus.textContent = `正在加载 ${path} …`
+    // 切换文件时先清空旧目录，再渲染新目录
+    resetToc('正在加载文档…')
+    // Task 9：切文件即收起旧横幅；旧文件若有未落盘的草稿先写（防抖窗口 <800ms 的改动不丢）
+    hideDraftBanner()
+    // Task 11：旧文件的冲突处理结果对新文件同样是过期信息
+    hideConflictBanner()
+    flushDraftSave()
     const doc = await githubClient(token).getFileRaw(repo, path, branch)
     if (seq !== openSeq) return
     await mountDocument(doc, seq)
   } catch (err) {
-    if (seq !== openSeq) return
+    // seq===0：闸门入口与接管序号之间失败（未曾接管会话，不属于过期请求）→ 照常报错
+    if (seq !== 0 && seq !== openSeq) return
     resetToc('文档加载失败，未生成目录。')
     showToast(`打开文件失败：${errText(err)}`, 'error')
     updateChrome()
   } finally {
-    // 渲染结束：释放闸门并取走排队项立即接力（若设置变更使排队项过期，
-    // openFile 内部的 token/repo 校验会拒绝它）
-    const pending = renderGate.leave()
-    setRenderBusy(false)
-    if (pending !== null) void openFile(pending)
+    if (entered) {
+      // 渲染结束：释放闸门并取走排队项立即接力（若设置变更使排队项过期，
+      // openFile 内部的 token/repo 校验会拒绝它）
+      const pending = renderGate.leave()
+      setRenderBusy(false)
+      if (pending !== null) void openFile(pending)
+    }
   }
 }
 

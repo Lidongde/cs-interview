@@ -26,7 +26,7 @@
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import { stripOpenAttributes } from '../markdown/details'
-import { VDITOR_CDN } from './preview'
+import { VDITOR_CDN, MATH_ENGINE_OFF } from './preview'
 import type { EditorAdapter, EditorMode } from './adapter'
 
 const READONLY_CLASS = 'harmonymd-vditor-readonly'
@@ -105,7 +105,10 @@ export function createVditorAdapter(): EditorAdapter {
             // 不再触发 KaTeX 误判报错；公式按 N7 语义原样文本呈现。
             preview: {
               markdown: { inlineMath: false },
-              math: { engine: 'none' as unknown as 'KaTeX' },
+              // M-5：同 editor/preview.ts 的 MATH_ENGINE_OFF——mathRender 运行时
+              // 仅在 'KaTeX'/'MathJax' 两分支注入公式库，'none' 为合法关闭值
+              // （vditor dist/index.js mathRender 两分支实证，dist:3518/3554 附近）
+              math: { engine: MATH_ENGINE_OFF },
             },
             // 原型不需要 localStorage 草稿缓存（state/drafts 属 Task 3 职责）。
             cache: { enable: false },
