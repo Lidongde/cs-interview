@@ -7,49 +7,169 @@
   </head>
   <body>
     <!--
-      Task 7 应用壳静态骨架。
+      VSCode 风格应用壳静态骨架（阶段二）。
       静态结构放在 HTML（而非 main.ts 运行时拼装），原因：
       1) 首屏无空白闪烁；
       2) 布局骨架可被 dev server 直接返回（便于验收核对结构）。
-      动态内容（文件树、设置面板、编辑器实例、toast）由 src/main.ts 注入。
+      动态内容（文件树、目录、设置面板、编辑器实例、标签、toast）由 src/main.ts 注入。
     -->
     <div id="app">
       <div class="harmonymd-root" id="harmonymd-root">
         <div class="harmonymd-banner">原型模式：token 存于浏览器 localStorage</div>
-        <div class="harmonymd-layout">
-          <aside class="harmonymd-sidebar" id="harmonymd-sidebar">
-            <div class="harmonymd-sidebar-head">
-              <p class="harmonymd-sidebar-title">仓库文件（仅 .md）</p>
-              <p class="harmonymd-tree-meta" id="harmonymd-tree-meta"></p>
-            </div>
-            <div class="harmonymd-tree" id="harmonymd-tree"></div>
-            <p class="harmonymd-tree-message" id="harmonymd-tree-message"></p>
-          </aside>
-          <main class="harmonymd-main" id="harmonymd-main">
-            <div class="harmonymd-toolbar" id="harmonymd-toolbar">
-              <button type="button" class="harmonymd-btn" id="harmonymd-btn-settings">设置</button>
-              <button type="button" class="harmonymd-btn" id="harmonymd-btn-mode" disabled>切换到编辑</button>
+
+        <header class="harmonymd-titlebar">
+          <div class="harmonymd-brand">HarmonyMD</div>
+          <div class="harmonymd-context">
+            <span class="harmonymd-file-status" id="harmonymd-file-status">未打开文件</span>
+            <span class="harmonymd-render-status" id="harmonymd-render-status"></span>
+          </div>
+          <div class="harmonymd-actions" id="harmonymd-actions">
+            <button type="button" class="harmonymd-btn" id="harmonymd-btn-mode" disabled>切换到编辑</button>
+            <button
+              type="button"
+              class="harmonymd-btn"
+              id="harmonymd-btn-push"
+              disabled
+              title="原型占位：推送功能由后续任务提供"
+            >
+              推送到 GitHub
+            </button>
+            <button
+              type="button"
+              class="harmonymd-btn"
+              id="harmonymd-btn-details"
+              disabled
+              title="批量展开/收起正文中的折叠块（读态）"
+            >
+              展开全部折叠块
+            </button>
+          </div>
+        </header>
+
+        <div class="harmonymd-workbench">
+          <nav class="harmonymd-activitybar" id="harmonymd-activitybar" aria-label="视图切换">
+            <button
+              type="button"
+              class="harmonymd-activitybar-btn is-active"
+              data-view="explorer"
+              title="资源管理器"
+              aria-pressed="true"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="harmonymd-activitybar-btn"
+              data-view="outline"
+              title="大纲（题目目录）"
+              aria-pressed="false"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <line x1="3" y1="6" x2="3.01" y2="6" />
+                <line x1="3" y1="12" x2="3.01" y2="12" />
+                <line x1="3" y1="18" x2="3.01" y2="18" />
+              </svg>
+            </button>
+            <div class="harmonymd-activitybar-bottom">
               <button
                 type="button"
-                class="harmonymd-btn"
-                id="harmonymd-btn-push"
-                disabled
-                title="原型占位：推送功能由后续任务提供"
+                class="harmonymd-activitybar-btn"
+                id="harmonymd-btn-settings"
+                title="设置"
+                aria-label="设置"
               >
-                推送到 GitHub
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path
+                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+                  />
+                </svg>
               </button>
-              <span class="harmonymd-file-status" id="harmonymd-file-status">未打开文件</span>
             </div>
+          </nav>
+
+          <aside class="harmonymd-sidebar" id="harmonymd-sidebar">
+            <div class="harmonymd-sidebar-head">
+              <p class="harmonymd-sidebar-title" id="harmonymd-sidebar-title">仓库文件（仅 .md）</p>
+            </div>
+            <div class="harmonymd-sidebar-body">
+              <section class="harmonymd-view is-active" data-view="explorer" aria-hidden="false">
+                <p class="harmonymd-tree-meta" id="harmonymd-tree-meta"></p>
+                <div class="harmonymd-tree" id="harmonymd-tree"></div>
+                <p class="harmonymd-tree-message" id="harmonymd-tree-message"></p>
+              </section>
+              <section class="harmonymd-view" data-view="outline" aria-hidden="true">
+                <p class="harmonymd-tree-meta" id="harmonymd-toc-meta"></p>
+                <p class="harmonymd-toc-message" id="harmonymd-toc-message">
+                  打开文件后显示本文档的标题目录。
+                </p>
+                <div class="harmonymd-toc" id="harmonymd-toc"></div>
+              </section>
+            </div>
+            <div
+              class="harmonymd-resizer"
+              id="harmonymd-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              tabindex="0"
+              aria-label="调整侧栏宽度"
+              aria-valuenow="280"
+              aria-valuemin="220"
+              aria-valuemax="640"
+            ></div>
+          </aside>
+
+          <main class="harmonymd-main" id="harmonymd-main">
+            <div class="harmonymd-tabs" id="harmonymd-tabs" aria-label="打开的文件"></div>
             <div id="harmonymd-settings-slot"></div>
             <section class="harmonymd-guide" id="harmonymd-guide">
               <h2>首次使用：先配置访问凭据</h2>
-              <p>当前尚未配置 token 与仓库，因此无法拉取文件列表。请点击工具栏的「设置」按钮，填写以下三项并保存：</p>
+              <p>当前尚未配置 token 与仓库，因此无法拉取文件列表。请点击左下角齿轮「设置」按钮，填写以下三项并保存：</p>
               <ul>
                 <li><b>访问令牌（token）</b>：GitHub fine-grained PAT，需对目标仓库具备 Contents 读写权限。</li>
                 <li><b>仓库</b>：owner/name 形式，例如 <code>owner/repository</code>。</li>
                 <li><b>分支</b>：读取所在分支，默认 <code>main</code>。</li>
               </ul>
-              <p>保存后，左侧会出现该仓库分支下的 markdown 文件列表，点击即可在阅读态打开。</p>
+              <p>
+                保存后，左侧会出现该仓库分支下的 markdown 文件列表，点击即可在阅读态打开；读态下可用标题栏的
+                「展开全部折叠块」按钮，批量展开或收起正文中的折叠块。
+              </p>
               <p class="harmonymd-guide-note">
                 原型模式下 token 仅保存在本机浏览器的 localStorage 中，不会上传到任何服务器；请勿在共享设备上保存长期有效的凭据。
               </p>
@@ -57,6 +177,13 @@
             <div class="harmonymd-editor" id="harmonymd-editor"></div>
           </main>
         </div>
+
+        <footer class="harmonymd-statusbar" id="harmonymd-statusbar">
+          <span class="harmonymd-status-item" id="harmonymd-status-branch">未配置仓库</span>
+          <span class="harmonymd-status-item" id="harmonymd-status-mode">阅读</span>
+          <span class="harmonymd-status-item" id="harmonymd-status-save">已保存</span>
+          <span class="harmonymd-statusbar-right" id="harmonymd-statusbar-right"></span>
+        </footer>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

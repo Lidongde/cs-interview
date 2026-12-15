@@ -71,7 +71,7 @@ export const APP_THEME_CSS = `
   box-sizing: border-box;
 }
 
-.harmonymd-layout {
+.harmonymd-workbench {
   display: flex;
   flex: 1 1 0;
   min-height: 0;
@@ -98,14 +98,14 @@ export const APP_THEME_CSS = `
   border-bottom: 1px solid var(--md-border);
   user-select: none;
 }
-.harmonymd-titlebar-brand {
+.harmonymd-brand {
   font-size: 13px;
   font-weight: 600;
   color: var(--md-text-strong);
   letter-spacing: .2px;
   white-space: nowrap;
 }
-.harmonymd-titlebar-context {
+.harmonymd-context {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -114,7 +114,7 @@ export const APP_THEME_CSS = `
   font-size: 12px;
   color: var(--md-text-muted);
 }
-.harmonymd-titlebar-actions {
+.harmonymd-actions {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -134,7 +134,7 @@ export const APP_THEME_CSS = `
   background: var(--md-bg-side);
   border-right: 1px solid var(--md-border);
 }
-.harmonymd-activity-btn {
+.harmonymd-activitybar-btn {
   position: relative;
   width: 48px;
   height: 44px;
@@ -150,18 +150,18 @@ export const APP_THEME_CSS = `
   justify-content: center;
   transition: color .1s ease, background-color .1s ease;
 }
-.harmonymd-activity-btn:hover {
+.harmonymd-activitybar-btn:hover {
   color: var(--md-text-strong);
   background: var(--md-hover);
 }
-.harmonymd-activity-btn:focus-visible {
+.harmonymd-activitybar-btn:focus-visible {
   outline: 1px solid var(--md-accent);
   outline-offset: -1px;
 }
-.harmonymd-activity-btn.is-active {
+.harmonymd-activitybar-btn.is-active {
   color: var(--md-text-strong);
 }
-.harmonymd-activity-btn.is-active::before {
+.harmonymd-activitybar-btn.is-active::before {
   content: "";
   position: absolute;
   left: 0;
@@ -170,9 +170,12 @@ export const APP_THEME_CSS = `
   width: 2px;
   background: var(--md-accent);
 }
-/* 贴底的设置入口（齿轮） */
-.harmonymd-activity-settings {
+/* 贴底容器（齿轮设置入口） */
+.harmonymd-activitybar-bottom {
   margin-top: auto;
+  width: 100%;
+  display: flex;
+  justify-content: center;
 }
 
 /* ================================================================
@@ -224,7 +227,7 @@ export const APP_THEME_CSS = `
 }
 
 /* 拖拽手柄：右缘 8px 命中区，中间 1px 可见线，hover/聚焦变蓝 */
-.harmonymd-sidebar-resizer {
+.harmonymd-resizer {
   position: absolute;
   top: 0;
   right: -4px;
@@ -234,7 +237,7 @@ export const APP_THEME_CSS = `
   z-index: 20;
   touch-action: none;
 }
-.harmonymd-sidebar-resizer::after {
+.harmonymd-resizer::after {
   content: "";
   position: absolute;
   left: 3.5px;
@@ -244,11 +247,11 @@ export const APP_THEME_CSS = `
   background: var(--md-border);
   transition: background-color .12s ease;
 }
-.harmonymd-sidebar-resizer:hover::after,
-.harmonymd-sidebar-resizer:focus-visible::after {
+.harmonymd-resizer:hover::after,
+.harmonymd-resizer:focus-visible::after {
   background: var(--md-accent);
 }
-.harmonymd-sidebar-resizer:focus-visible {
+.harmonymd-resizer:focus-visible {
   outline: none;
 }
 
@@ -342,16 +345,7 @@ export const APP_THEME_CSS = `
 /* ================================================================
  * 目录（大纲视图）
  * ================================================================ */
-.harmonymd-toc-section {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--md-border);
-}
-.harmonymd-toc-head {
-  padding: 8px 12px 0;
-}
+/* 大纲视图容器复用 .harmonymd-view 骨架（阶段二骨架已入 index.html） */
 .harmonymd-toc-message {
   margin: 0;
   padding: 6px 12px;
@@ -437,7 +431,7 @@ export const APP_THEME_CSS = `
 }
 
 /* ================================================================
- * 标签栏（35px）与工具栏
+ * 标签栏（35px）
  * ================================================================ */
 .harmonymd-tabs {
   flex: 0 0 35px;
@@ -476,15 +470,11 @@ export const APP_THEME_CSS = `
   border-radius: 50%;
   background: currentColor;
 }
-.harmonymd-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--md-border);
-  flex-wrap: wrap;
-  background: var(--md-bg-editor);
+/* 标签名：超长省略号 */
+.harmonymd-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* ================================================================
@@ -515,9 +505,8 @@ export const APP_THEME_CSS = `
   gap: 12px;
 }
 
-/* 工具栏内的文件状态 / 渲染状态（沿用现有 class） */
+/* 标题栏内的文件状态 / 渲染状态 */
 .harmonymd-file-status {
-  margin-left: auto;
   font-size: 12px;
   color: var(--md-text-muted);
 }

@@ -1,7 +1,9 @@
 /**
  * HarmonyMD 应用壳（Task 7）+ 题目目录（Task 8）。
  *
- * 结构：#sidebar（仓库 .md 树 + 题目目录）+ #main（工具栏 / 设置面板 / 编辑区）。
+ * 结构（阶段二 VSCode 风格外壳）：标题栏（品牌/文件状态/模式·推送·折叠块按钮）
+ * + 活动栏（资源管理器/大纲/设置）+ 可拖拽侧栏（文件树 + 题目目录）
+ * + 主区（标签栏 / 设置面板 / 引导页 / 编辑区）+ 状态栏。
  *
  * 与上游模块的接口对齐（全部按源码实际导出使用，未杜撰）：
  * - api/github.ts: githubClient(token) → { listTree(repo, branch), getFileRaw(repo, path, ref),
@@ -45,6 +47,17 @@ import { showToast } from './ui/toast'
 import { warnIfRenderIncomplete } from './ui/render-check'
 import { createSettingsPanel } from './ui/settings'
 import type { SettingsPanel } from './ui/settings'
+import { createSidebarController } from './ui/sidebar-controller'
+import type { SidebarController } from './ui/sidebar-controller'
+import { APP_THEME_CSS } from './ui/theme'
+import {
+  sidebarTitleFor,
+  statusBranchText,
+  statusModeText,
+  statusSaveText,
+  tabState,
+  tocStatusText,
+} from './ui/shell'
 import { pickMarkdownEntries, renderTree } from './ui/tree'
 import { extractTocEntries, jumpToHeading, renderToc } from './ui/toc'
 import { debounce } from './util/debounce'
@@ -124,77 +137,18 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-const APP_CSS = `
-.harmonymd-root { display: flex; flex-direction: column; height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2937; }
-.harmonymd-banner { padding: 6px 14px; background: #fff7e6; border-bottom: 1px solid #f5e0b3; color: #8a5a00; font-size: 12.5px; }
-.harmonymd-draft-banner { display: none; align-items: center; gap: 8px; padding: 8px 12px; background: #fff7e6; border-bottom: 1px solid #f5e0b3; color: #8a5a00; font-size: 12.5px; flex-wrap: wrap; }
-.harmonymd-draft-banner.harmonymd-visible { display: flex; }
-.harmonymd-draft-banner-text { flex: 1 1 auto; min-width: 220px; line-height: 1.6; }
-.harmonymd-layout { display: flex; flex: 1; min-height: 0; }
-.harmonymd-sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid #e5e7eb; min-height: 0; }
-.harmonymd-sidebar-head { padding: 10px 12px; border-bottom: 1px solid #f0f1f3; }
-.harmonymd-sidebar-title { font-size: 13px; font-weight: 600; margin: 0; }
-.harmonymd-tree-meta { font-size: 12px; color: #6b7280; margin: 4px 0 0; word-break: break-all; }
-.harmonymd-tree { flex: 1 1 0; overflow: auto; padding: 6px 4px; min-height: 0; }
-.harmonymd-tree-message { padding: 8px 12px; font-size: 12.5px; color: #6b7280; line-height: 1.7; }
-.harmonymd-tree-list { list-style: none; margin: 0; padding: 0; }
-.harmonymd-tree-item { margin: 0; }
-.harmonymd-tree-btn { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; color: #1f2937; cursor: pointer; word-break: break-all; }
-.harmonymd-tree-btn:hover { background: #f3f4f6; }
-.harmonymd-tree-dir-btn { font-weight: 600; color: #374151; }
-.harmonymd-tree-sublist { margin-left: 14px; padding-left: 2px; border-left: 1px solid #e5e7eb; }
-.harmonymd-toc-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid #e5e7eb; }
-.harmonymd-toc-head { padding: 8px 12px 0; }
-.harmonymd-toc-message { margin: 0; padding: 6px 12px; font-size: 12.5px; color: #6b7280; line-height: 1.7; }
-.harmonymd-toc-message:empty { display: none; }
-.harmonymd-toc { flex: 1 1 0; overflow: auto; padding: 2px 4px 8px; min-height: 0; }
-.harmonymd-toc-list { list-style: none; margin: 0; padding: 0; }
-.harmonymd-toc-item { margin: 0; }
-.harmonymd-toc-btn { display: block; width: 100%; text-align: left; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 12.5px; line-height: 1.6; color: #1f2937; cursor: pointer; word-break: break-all; }
-.harmonymd-toc-btn:hover { background: #f3f4f6; }
-.harmonymd-toc-btn.harmonymd-toc-active { background: #e0e7ff; font-weight: 600; }
-.harmonymd-toc-lv1 .harmonymd-toc-btn { font-weight: 600; }
-.harmonymd-toc-lv2 .harmonymd-toc-btn { padding-left: 18px; }
-.harmonymd-toc-lv3 .harmonymd-toc-btn { padding-left: 28px; }
-.harmonymd-toc-lv4 .harmonymd-toc-btn { padding-left: 38px; }
-.harmonymd-toc-lv5 .harmonymd-toc-btn { padding-left: 48px; }
-.harmonymd-toc-lv6 .harmonymd-toc-btn { padding-left: 58px; }
-.harmonymd-toc-hit { outline: 2px solid #2563eb; outline-offset: 2px; background: #eff6ff; border-radius: 4px; }
-.harmonymd-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.harmonymd-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; flex-wrap: wrap; }
-.harmonymd-btn { padding: 5px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: #1f2937; font-size: 13px; cursor: pointer; }
-.harmonymd-btn:hover:not(:disabled) { background: #f3f4f6; }
-.harmonymd-btn:disabled { opacity: .5; cursor: not-allowed; }
-.harmonymd-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-.harmonymd-btn-primary:hover:not(:disabled) { background: #1d4ed8; }
-.harmonymd-file-status { margin-left: auto; font-size: 12.5px; color: #6b7280; }
-.harmonymd-file-status.harmonymd-dirty { color: #b45309; font-weight: 600; }
-.harmonymd-render-status { font-size: 12.5px; color: #2563eb; font-weight: 600; display: none; }
-.harmonymd-render-status.harmonymd-rendering { display: inline; }
-.harmonymd-tree-busy { pointer-events: none; opacity: .55; }
-.harmonymd-guide { margin: auto; padding: 24px; max-width: 560px; font-size: 14px; line-height: 1.9; color: #4b5563; }
-.harmonymd-guide h2 { font-size: 17px; color: #111827; margin: 0 0 12px; }
-.harmonymd-guide ul { margin: 8px 0 0; padding-left: 20px; }
-.harmonymd-guide li { margin-bottom: 6px; }
-.harmonymd-guide .harmonymd-guide-note { margin-top: 16px; padding-top: 12px; border-top: 1px solid #eceef1; font-size: 13px; color: #6b7280; }
-.harmonymd-editor { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px 24px; }
-.harmonymd-settings-panel { margin: 12px; padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 8px; }
-.harmonymd-settings-title { margin: 0 0 12px; font-size: 15px; }
-.harmonymd-settings-field { margin-bottom: 12px; }
-.harmonymd-settings-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
-.harmonymd-settings-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
-.harmonymd-settings-hint { margin: 4px 0 0; font-size: 12px; color: #6b7280; }
-.harmonymd-settings-actions { display: flex; gap: 8px; }
-.harmonymd-toast-container { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; max-width: 420px; }
-.harmonymd-toast-container:empty { display: none; }
-.harmonymd-toast { padding: 9px 14px; border-radius: 8px; background: #111827; color: #fff; font-size: 13px; line-height: 1.6; box-shadow: 0 6px 18px rgba(15, 23, 42, .18); }
-.harmonymd-toast-success { background: #15803d; }
-.harmonymd-toast-error { background: #b91c1c; }
-`
-
 interface Elements {
   root: HTMLElement
+  /** 活动栏（视图切换）与侧栏拖拽手柄（阶段二骨架） */
+  activityBar: HTMLElement
   sidebar: HTMLElement
+  sidebarTitle: HTMLElement
+  resizer: HTMLElement
+  /** 侧栏两个视图容器（控制器按 data-view 切换 is-active） */
+  explorerView: HTMLElement
+  outlineView: HTMLElement
+  /** 主区标签栏（阶段二：单标签展示当前文件） */
+  tabs: HTMLElement
   tree: HTMLElement
   treeMessage: HTMLElement
   treeMeta: HTMLElement
@@ -216,10 +170,17 @@ interface Elements {
   detailsButton: HTMLButtonElement
   /** 主区「渲染中…」提示（挂载期防护，perf 必做 1） */
   renderStatus: HTMLElement
+  /** 状态栏四项（阶段二骨架） */
+  statusBranch: HTMLElement
+  statusMode: HTMLElement
+  statusSave: HTMLElement
+  statusRight: HTMLElement
 }
 
 let elements: Elements | null = null
 let settingsPanel: SettingsPanel | null = null
+/** 侧栏控制器（拖拽/折叠/视图切换/Ctrl+B），buildDom 里创建，页面生命周期内常驻 */
+let sidebarController: SidebarController | null = null
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id)
@@ -227,48 +188,11 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return found as T
 }
 
-/**
- * 创建侧栏的「题目目录」区（Task 8）。
- *
- * 与文件树一样是运行时拼装的动态区（内容随打开的文件变化），
- * 沿用 ui/settings.ts 的纯 DOM 风格；样式在 APP_CSS 里。
- */
-function createTocSection(): {
-  section: HTMLElement
-  list: HTMLElement
-  message: HTMLElement
-  meta: HTMLElement
-} {
-  const section = document.createElement('section')
-  section.className = 'harmonymd-toc-section'
-  section.setAttribute('aria-label', '题目目录')
-
-  const head = document.createElement('div')
-  head.className = 'harmonymd-toc-head'
-
-  const title = document.createElement('p')
-  title.className = 'harmonymd-sidebar-title'
-  title.textContent = '题目目录'
-
-  const meta = document.createElement('p')
-  meta.className = 'harmonymd-tree-meta'
-  meta.textContent = ''
-
-  head.appendChild(title)
-  head.appendChild(meta)
-
-  const list = document.createElement('div')
-  list.className = 'harmonymd-toc'
-  list.id = 'harmonymd-toc'
-
-  const message = document.createElement('p')
-  message.className = 'harmonymd-toc-message'
-  message.textContent = '打开文件后显示本文档的标题目录。'
-
-  section.appendChild(head)
-  section.appendChild(message)
-  section.appendChild(list)
-  return { section, list, message, meta }
+/** 按视图名取侧栏视图容器（骨架里两个 section.harmonymd-view[data-view]） */
+function requireSidebarView(view: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`.harmonymd-view[data-view="${view}"]`)
+  if (!found) throw new Error(`HarmonyMD: 界面骨架缺少视图容器 [data-view="${view}"]`)
+  return found
 }
 
 /**
@@ -330,19 +254,18 @@ function createConflictBanner(): { root: HTMLElement; message: HTMLElement; clos
 
 function buildDom(): void {
   // 静态骨架在 index.html 里（首屏无闪烁、dev server 直接返回可核对结构）；
-  // 这里只做三件事：注入样式、确认骨架元素齐备并取引用、拼装动态的目录区。
+  // 这里只做四件事：注入主题样式、确认骨架元素齐备并取引用、
+  // 挂横幅、创建侧栏控制器（拖拽/折叠/视图切换）。
   if (!document.getElementById('harmonymd-style')) {
     const style = document.createElement('style')
     style.id = 'harmonymd-style'
-    style.textContent = APP_CSS
+    style.textContent = APP_THEME_CSS
     document.head.appendChild(style)
   }
 
   const sidebar = requireElement<HTMLElement>('harmonymd-sidebar')
-  const toc = createTocSection()
-  sidebar.appendChild(toc.section)
 
-  // 草稿横幅（Task 9）：主区顶部（工具栏上方）。按钮监听只在这里注册一次，
+  // 草稿横幅（Task 9）：主区顶部（标签栏上方）。按钮监听只在这里注册一次，
   // 之后显示/隐藏只改文案与 class，不重复绑定
   const main = requireElement<HTMLElement>('harmonymd-main')
   const banner = createDraftBanner()
@@ -358,31 +281,21 @@ function buildDom(): void {
   main.insertBefore(conflictBanner.root, banner.root)
   conflictBanner.closeBtn.addEventListener('click', hideConflictBanner)
 
-  // perf 必做 1/裁决：工具栏动态插入两个控件（骨架不动）——
-  // ①「展开/收起全部折叠块」按钮（读态 details 兜底）；②「渲染中…」状态提示。
-  // 都插在 fileStatus（margin-left:auto 的右侧信息位）之前
-  const toolbar = requireElement<HTMLElement>('harmonymd-toolbar')
-  const fileStatusNode = requireElement<HTMLElement>('harmonymd-file-status')
-  const detailsButton = document.createElement('button')
-  detailsButton.id = 'harmonymd-btn-details'
-  detailsButton.type = 'button'
-  detailsButton.className = 'harmonymd-btn'
-  detailsButton.textContent = '展开全部折叠块'
-  const renderStatus = document.createElement('span')
-  renderStatus.id = 'harmonymd-render-status'
-  renderStatus.className = 'harmonymd-render-status'
-  toolbar.insertBefore(detailsButton, fileStatusNode)
-  toolbar.insertBefore(renderStatus, fileStatusNode)
-
   elements = {
     root: requireElement<HTMLElement>('harmonymd-root'),
+    activityBar: requireElement<HTMLElement>('harmonymd-activitybar'),
     sidebar,
+    sidebarTitle: requireElement<HTMLElement>('harmonymd-sidebar-title'),
+    resizer: requireElement<HTMLElement>('harmonymd-resizer'),
+    explorerView: requireSidebarView('explorer'),
+    outlineView: requireSidebarView('outline'),
+    tabs: requireElement<HTMLElement>('harmonymd-tabs'),
     tree: requireElement<HTMLElement>('harmonymd-tree'),
     treeMessage: requireElement<HTMLElement>('harmonymd-tree-message'),
     treeMeta: requireElement<HTMLElement>('harmonymd-tree-meta'),
-    toc: toc.list,
-    tocMessage: toc.message,
-    tocMeta: toc.meta,
+    toc: requireElement<HTMLElement>('harmonymd-toc'),
+    tocMessage: requireElement<HTMLElement>('harmonymd-toc-message'),
+    tocMeta: requireElement<HTMLElement>('harmonymd-toc-meta'),
     draftBanner: banner.root,
     draftBannerMessage: banner.message,
     conflictBanner: conflictBanner.root,
@@ -394,9 +307,30 @@ function buildDom(): void {
     settingsButton: requireElement<HTMLButtonElement>('harmonymd-btn-settings'),
     modeButton: requireElement<HTMLButtonElement>('harmonymd-btn-mode'),
     pushButton: requireElement<HTMLButtonElement>('harmonymd-btn-push'),
-    detailsButton,
-    renderStatus,
+    detailsButton: requireElement<HTMLButtonElement>('harmonymd-btn-details'),
+    renderStatus: requireElement<HTMLElement>('harmonymd-render-status'),
+    statusBranch: requireElement<HTMLElement>('harmonymd-status-branch'),
+    statusMode: requireElement<HTMLElement>('harmonymd-status-mode'),
+    statusSave: requireElement<HTMLElement>('harmonymd-status-save'),
+    statusRight: requireElement<HTMLElement>('harmonymd-statusbar-right'),
   }
+
+  // 侧栏控制器（阶段二）：宽度拖拽/双击复位/键盘微调、折叠（含 Ctrl+B）、
+  // 视图切换（活动栏 + 树/目录容器），状态持久化在 localStorage 三键。
+  // onViewChange 同步侧栏标题；初始化 applyView 不回调，故创建后手动对齐一次。
+  sidebarController = createSidebarController({
+    sidebar: elements.sidebar,
+    resizer: elements.resizer,
+    activityBar: elements.activityBar,
+    views: { explorer: elements.explorerView, outline: elements.outlineView },
+    storage: localStorage,
+    getViewportWidth: () => window.innerWidth,
+    document,
+    onViewChange: (view) => {
+      if (elements) elements.sidebarTitle.textContent = sidebarTitleFor(view)
+    },
+  })
+  elements.sidebarTitle.textContent = sidebarTitleFor(sidebarController.getState().view)
 
   // 图片上传（Task 12）：编辑容器 capture 阶段接 paste/drop/dragover，先于编辑器内核；
   // 只在这里注册一次，处理器读 live state（mode/path/settings/pushOrigin），与挂载、切换无关
@@ -437,10 +371,42 @@ function updateFileStatus(): void {
   if (!path) {
     elements.fileStatus.textContent = '未打开文件'
     elements.fileStatus.classList.remove('harmonymd-dirty')
+  } else {
+    elements.fileStatus.textContent = dirty ? `${path} ● 未保存` : path
+    elements.fileStatus.classList.toggle('harmonymd-dirty', dirty)
+  }
+  renderTabs()
+}
+
+/** 标签栏（阶段二）：单标签展示当前文件；取值逻辑收口在 ui/shell.ts 的 tabState */
+function renderTabs(): void {
+  if (!elements) return
+  const tab = tabState(app.state.path, app.state.dirty)
+  if (!tab) {
+    elements.tabs.replaceChildren()
     return
   }
-  elements.fileStatus.textContent = dirty ? `${path} ● 未保存` : path
-  elements.fileStatus.classList.toggle('harmonymd-dirty', dirty)
+  const tabEl = document.createElement('div')
+  tabEl.className = 'harmonymd-tab is-active'
+  const nameEl = document.createElement('span')
+  nameEl.className = 'harmonymd-tab-name'
+  nameEl.textContent = tab.title
+  tabEl.appendChild(nameEl)
+  if (tab.dirty) {
+    const dot = document.createElement('span')
+    dot.className = 'harmonymd-tab-dirty'
+    tabEl.appendChild(dot)
+  }
+  elements.tabs.replaceChildren(tabEl)
+}
+
+/** 状态栏（阶段二）：branch / 模式 / 保存态 / 目录条目数；取值收口在 ui/shell.ts */
+function updateStatusBar(): void {
+  if (!elements) return
+  elements.statusBranch.textContent = statusBranchText(app.state.branch)
+  elements.statusMode.textContent = statusModeText(app.state.mode)
+  elements.statusSave.textContent = statusSaveText(app.state.dirty)
+  elements.statusRight.textContent = tocStatusText(lastTocCount, app.state.path !== '')
 }
 
 function updateChrome(): void {
@@ -468,6 +434,7 @@ function updateChrome(): void {
     app.state.mode !== 'read' || !app.state.path || renderGate.busy
   elements.detailsButton.title = '批量展开/收起正文中的 <details> 折叠块（读态）'
   updateFileStatus()
+  updateStatusBar()
 }
 
 function destroyAdapter(): void {
@@ -654,14 +621,19 @@ let tocSeq = 0
 /** 最近一次排队的目录刷新请求（防抖任务触发时读取） */
 let tocRefreshRequest: { seq: number; adapter: EditorAdapter | null } | null = null
 
+/** 最近一次 renderTocFor/resetToc 的目录条目数（状态栏右侧「标题 N」用，模块级缓存） */
+let lastTocCount = 0
+
 /** 清空目录（切换文件时先清旧目录，避免旧目录与新文件并存） */
 function resetToc(message: string): void {
   tocSeq += 1
   tocRefreshRequest = null
+  lastTocCount = 0
   if (!elements) return
   elements.toc.replaceChildren()
   elements.tocMeta.textContent = ''
   elements.tocMessage.textContent = message
+  updateStatusBar()
 }
 
 /** 用给定 markdown 渲染目录；一个标题都没有时给一句提示 */
@@ -672,6 +644,8 @@ function renderTocFor(markdown: string, label: string): void {
   elements.tocMeta.textContent =
     entries.length > 0 ? `${label} · ${entries.length} 个标题` : label
   elements.tocMessage.textContent = entries.length > 0 ? '' : '本文档没有标题'
+  lastTocCount = entries.length
+  updateStatusBar()
 }
 
 /**
@@ -1618,6 +1592,8 @@ function finishOpenDocument(doc: FileDoc, seq: number): void {
   updateChrome()
   // 新内容挂载完成：折叠块回到默认收起（GitHub 语义），按钮文案同步复位
   resetDetailsButton()
+  // 阶段二：标签栏同步（updateChrome→updateFileStatus 已覆盖，此处为规格列明的显式调用点）
+  renderTabs()
   // Task 8：目录用打开时取到的 doc.content 生成（与渲染的是同一份内容）
   renderTocFor(doc.content, doc.path)
   // Task 9：挂载成功后检查本地草稿；与远端内容不同才显示「检测到未推送草稿」横幅
