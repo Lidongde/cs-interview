@@ -37,10 +37,12 @@ import {
   setAllDetailsOpen,
 } from './editor/preview'
 import { createRenderGate } from './editor/render-gate'
+import { escapeMathBlockDelimiters } from './markdown/sanitize'
 import { buildCommitMessage, loadSettings, saveSettings } from './state/settings'
 import type { Settings } from './state/settings'
 import { clearDraft, draftKey, loadDraft, saveBackup, saveDraft } from './state/drafts'
 import { showToast } from './ui/toast'
+import { warnIfRenderIncomplete } from './ui/render-check'
 import { createSettingsPanel } from './ui/settings'
 import type { SettingsPanel } from './ui/settings'
 import { pickMarkdownEntries, renderTree } from './ui/tree'
@@ -629,6 +631,8 @@ async function switchToRead(plan: ModeTogglePlan, seq: number): Promise<void> {
   resetDetailsButton()
   if (plan.toastDraftSaved) showToast('未推送修改已存草稿', 'success', 2500)
   updateChrome()
+  // 兜底：目录条目数 > DOM 标题数 → 渲染不完整告警（近似口径，见 ui/render-check.ts）
+  checkPreviewRenderCompleteness(elements!.editor, content)
   // 目录与读态内容一致，无需重算；但读态渲染完成后再对齐一次无妨——
   // 直接沿用现有目录（同一份内容），避免 6024 行文档重复 extractTocEntries
 }
@@ -668,6 +672,25 @@ function renderTocFor(markdown: string, label: string): void {
   elements.tocMeta.textContent =
     entries.length > 0 ? `${label} · ${entries.length} 个标题` : label
   elements.tocMessage.textContent = entries.length > 0 ? '' : '本文档没有标题'
+}
+
+/**
+ * 读态预览挂载后的渲染完整性兜底检测（近似告警，不阻断任何操作）。
+ *
+ * 口径：目录条目数（extractTocEntries）> DOM 标题数（h1~h6）→ 判定「渲染不完整」，
+ * toast + console.warn 提示用户可能存在未闭合语法（如行首孤立 $$ 被 Lute 当成
+ * 块级公式开头吞掉余下文档）。
+ *
+ * 近似性：jumpToHeading 匹配前会做归一化（去空白、去 * _ ` ~），目录条目与标题
+ * 文本并非严格一一对应，因此本检测只是近似告警，详见 ui/render-check.ts 头注释。
+ */
+function checkPreviewRenderCompleteness(host: HTMLElement, content: string): void {
+  try {
+    warnIfRenderIncomplete(host, extractTocEntries(content).length)
+  } catch (err) {
+    // 兜底检测自身的异常不得影响正常打开/切换流程
+    console.warn('[harmonymd] 渲染完整性检测失败', err)
+  }
 }
 
 /** 点击目录项 → 在编辑器里跳到该标题并高亮；未命中给用户可见提示 */
@@ -1529,11 +1552,35 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
+/**
+ * 打开/挂载文档前的渲染前净化：把块级公式分隔符 `$$` 中和成 `\$\$`（幂等）。
+ *
+ * 口径：只有内容里真的出现 `$$` 时才复制出新对象（未命中的文件逐字节原样返回，
+ * 连对象身份都不变），命中的情况下 path/sha 原样保留、content 为净化后内容。
+ *
+ * 之所以放在挂载前而不是渲染层：读态静态渲染与 IR 编辑器都从同一份内容起步，
+ * 在这里净化一次，读态、编辑态、草稿恢复、模式切换拿到的都是同一份净化内容。
+ */
+export function prepareDocForRender(doc: FileDoc): FileDoc {
+  if (!doc.content.includes('$$')) return doc
+  return { ...doc, content: escapeMathBlockDelimiters(doc.content) }
+}
+
 async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
   if (!elements) return
+  // N8：渲染前中和块级公式分隔符（$$ → \$\$）——题库里存在行首孤立的 $$
+  // （如 Linux-01.md:3847 的 shell 变量表 `  $$       当前程式的PID`），
+  // Lute 会把它当成块级公式开头一路吃到文件尾，导致读态文档从该处起整段变成
+  // 转义文本（目录有条目、DOM 无标题，点目录报「未找到标题」）。
+  // 数学引擎已关（N7 语义：公式按原文呈现），$$ 在本应用没有任何渲染收益；
+  // 中和为 \$\$ 后 CommonMark 仍渲染为字面 $$，可见内容不变。
+  // 口径说明：净化幂等；在本单一收口处净化后，读态静态渲染与 IR 编辑器拿到的
+  // 都是净化后内容，loadedContent/dirty/pushOrigin/sha 语义不变——只是内容
+  // 变成 \$\$ 形态（与数据层修复方向一致，保存/推送的也是净化后的内容）。
+  const safeDoc = prepareDocForRender(doc)
   if (app.state.mode === 'edit') {
     // 「继续草稿」等场景直接进编辑态：走编辑器挂载；失败由本函数复位文档状态
-    const ok = await mountEditorInstance(doc.content, seq)
+    const ok = await mountEditorInstance(safeDoc.content, seq)
     if (!ok) {
       if (seq !== openSeq) return
       // 旧实例已销毁，状态不能还指着旧文件：清空，避免状态与界面不一致
@@ -1549,11 +1596,11 @@ async function mountDocument(doc: FileDoc, seq: number): Promise<void> {
       return
     }
     if (seq !== openSeq) return
-    finishOpenDocument(doc, seq)
+    finishOpenDocument(safeDoc, seq)
     return
   }
   // 读态入口（修复 1）：静态渲染，与编辑器实例无关
-  await mountPreviewDocument(doc, seq)
+  await mountPreviewDocument(safeDoc, seq)
 }
 
 /** 打开成功后的公共收尾（编辑态/读态一致）：状态落位 + chrome/目录/草稿横幅 */
@@ -1607,6 +1654,8 @@ async function mountPreviewDocument(doc: FileDoc, seq: number): Promise<void> {
   }
   if (seq !== openSeq) return
   finishOpenDocument(doc, seq)
+  // 兜底：目录条目数 > DOM 标题数 → 渲染不完整告警（近似口径，见 ui/render-check.ts）
+  checkPreviewRenderCompleteness(elements.editor, doc.content)
 }
 
 /**
